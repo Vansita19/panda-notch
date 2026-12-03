@@ -177,7 +177,7 @@ test('a missing handoff acknowledgment releases the grip for another gesture', (
   assert.equal(f.tearOffs.length, 2);
 });
 
-test('a click still opens normally and older hosts can detach on release', () => {
+test('clicking the grip stays in the notch and older hosts can detach on a long pull', () => {
   const f = fixture(false, false);
   f.send('pointerdown', 300);
   f.send('pointermove', 400);
@@ -185,12 +185,15 @@ test('a click still opens normally and older hosts can detach on release', () =>
   assert.equal(f.snapshot().opened, 0);
   f.send('pointerup', 400);
   assert.equal(f.snapshot().opened, 1);
-  const clicks = fixture();
-  clicks.send('pointerdown', 300);
-  clicks.send('pointerup', 301);
-  clicks.send('click', 301, {detail:1});
-  assert.equal(clicks.snapshot().opened, 1);
-  assert.deepEqual(clicks.tearOffs, []);
+  for (const supportsTearOff of [true, false]) {
+    const clicks = fixture(false, supportsTearOff);
+    clicks.send('pointerdown', 300);
+    clicks.send('pointerup', 301);
+    clicks.send('click', 301, {detail:1, pointerType:'mouse'});
+    clicks.advance(400);
+    assert.equal(clicks.snapshot().opened, 0);
+    assert.deepEqual(clicks.tearOffs, []);
+  }
 });
 
 test('a short pull can rebound and be grabbed again', () => {

@@ -370,25 +370,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     private func dockWorkspace(expand: Bool) {
-        guard let workspace, pendingDockExpansion == nil else { return }
+        guard let workspace else { return }
         if workspaceTransitioning || workspace.styleMask.contains(.fullScreen) {
-            pendingDockExpansion = expand
-            if !workspaceTransitioning { workspace.toggleFullScreen(nil) }
+            let startExit = pendingDockExpansion == nil && !workspaceTransitioning
+            // A close request takes precedence over an earlier request to reopen the notch.
+            pendingDockExpansion = (pendingDockExpansion ?? true) && expand
+            if startExit { workspace.toggleFullScreen(nil) }
             return
         }
-        finishDocking(workspace, expand: expand)
+        closeWorkspace(workspace, expand: expand)
     }
 
-    private func finishDocking(_ window: NSWindow, expand: Bool) {
+    private func closeWorkspace(_ window: NSWindow, expand: Bool) {
+        pendingDockExpansion = expand
+        window.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === workspace, !quitting else { return }
+        let expand = pendingDockExpansion ?? false
         workspaceFrame = workspaceWindowedFrame ?? window.frame
         workspaceWindowedFrame = nil
         pendingDockExpansion = nil
         workspaceTransitioning = false
-        window.orderOut(nil)
-        window.delegate = nil
         window.contentView = nil
         panel.contentView = web
-        window.close()
         workspace = nil
 
         menuBounds = .zero
@@ -400,9 +406,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard sender === workspace else { return true }
-        // Let AppKit finish dismissing the standard window before moving its view.
-        DispatchQueue.main.async { [weak self] in self?.dockWorkspace(expand: false) }
+        guard sender === workspace, workspaceTransitioning || sender.styleMask.contains(.fullScreen) else { return true }
+        // Full screen must finish exiting before the live view can return to the notch.
+        dockWorkspace(expand: false)
         return false
     }
 
@@ -422,13 +428,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func windowDidExitFullScreen(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === workspace else { return }
         workspaceTransitioning = false
-        if let expand = pendingDockExpansion { finishDocking(window, expand: expand) }
+        if let expand = pendingDockExpansion { closeWorkspace(window, expand: expand) }
         workspaceWindowedFrame = nil
     }
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         guard window === workspace else { return }
         workspaceTransitioning = false
-        if let expand = pendingDockExpansion { finishDocking(window, expand: expand) }
+        if let expand = pendingDockExpansion { closeWorkspace(window, expand: expand) }
         workspaceWindowedFrame = nil
     }
     func windowDidFailToExitFullScreen(_ window: NSWindow) {

@@ -95,8 +95,7 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTea
       x: event.screenX,
       y: event.screenY,
       threshold,
-      initialTravel: Math.max(0, travel),
-      moved: false
+      initialTravel: Math.max(0, travel)
     };
     setActive(true);
   }
@@ -104,7 +103,6 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTea
   function read(event) {
     const dx = event.screenX - pointer.x;
     const dy = event.screenY - pointer.y;
-    if (Math.hypot(dx, dy) > 5) pointer.moved = true;
     const inherited = pointer.initialTravel;
     return {
       travel: inherited + extension(dy) * (1 - inherited / (2 * freeTravel)) + Math.min(0, dy),
@@ -178,11 +176,10 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTea
       tearOff(event, result);
       return;
     }
-    const shouldOpen = result.ready || !pointer.moved;
     stopFrame();
     render(Math.max(0, result.travel), result.ready);
     releaseCapture();
-    if (shouldOpen) handoff(onDetach);
+    if (result.ready) handoff(onDetach);
     else rebound();
   }
 
