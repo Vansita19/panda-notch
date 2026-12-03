@@ -8,6 +8,25 @@ final class PandaPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
+// A tear-off can begin at the display edge or straddle displays. Let its
+// first frame coincide with the panel, then restore normal AppKit placement.
+final class PandaWorkspace: NSWindow {
+    var placingAtDrop = false
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        placingAtDrop ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+}
+
+private struct TearOffDrag {
+    let panelFrame: NSRect
+    let paintedFrame: NSRect
+    let grab: NSPoint
+
+    func move(_ frame: NSRect, to pointer: NSPoint) -> NSRect {
+        frame.offsetBy(dx: pointer.x - grab.x, dy: pointer.y - grab.y)
+    }
+}
+
 final class ClearWebView: WKWebView {
     override var isOpaque: Bool { false }
     override var needsPanelToBecomeKey: Bool { true }
@@ -17,6 +36,9 @@ final class ClearWebView: WKWebView {
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate, NSDraggingSource {
     var panel: PandaPanel!
     private var workspace: NSWindow?
+    private var tearOff: TearOffDrag?
+    private var tearOffGlobalMonitor: Any?
+    private var lastPanelPointer: NSPoint?
     private var workspaceFrame: NSRect?
     private var workspaceWindowedFrame: NSRect?
     private var pendingDockExpansion: Bool?
@@ -76,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let screen=selectedScreen
         let width:CGFloat
         if let l=screen.auxiliaryTopLeftArea,let r=screen.auxiliaryTopRightArea { width=max(0,r.minX-l.maxX) } else { width=180 }
-        var c:[String:Any] = ["safeTop":screen.safeAreaInsets.top,"notchWidth":width,"availableHeight":screen.frame.height-30,"launchAtLogin":SMAppService.mainApp.status == .enabled,"workspaceSupported":true]
+        var c:[String:Any] = ["safeTop":screen.safeAreaInsets.top,"notchWidth":width,"availableHeight":screen.frame.height-30,"launchAtLogin":SMAppService.mainApp.status == .enabled,"workspaceSupported":true,"tearOffSupported":true]
         if let w=diskWarning { c["storageWarning"]=w }
         if let w=shortcutError { c["shortcutError"]=w }
         return c
@@ -130,7 +152,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         DistributedNotificationCenter.default().addObserver(self,selector:#selector(willSleep),name:NSNotification.Name("com.apple.screenIsLocked"),object:nil)
         DistributedNotificationCenter.default().addObserver(self,selector:#selector(didWake),name:NSNotification.Name("com.apple.screenIsUnlocked"),object:nil)
         pinDragMonitor=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.leftMouseDragged,.leftMouseUp]){[weak self] event in
-            guard let self, event.window === (self.workspace ?? self.panel) else { return event }
+            guard let self else { return event }
+            if self.tearOff != nil && (event.type == .leftMouseDragged || event.type == .leftMouseUp) {
+                self.updateTearOff(at: self.screenPoint(for: event), ended: event.type == .leftMouseUp)
+                return event
+            }
+            guard event.window === (self.workspace ?? self.panel) else { return event }
+            if event.window === self.panel { self.lastPanelPointer = self.screenPoint(for: event) }
             if event.type == .leftMouseDown {self.pinMouseDown=event;self.pendingPinURL=nil}
             if event.type == .leftMouseUp {self.pinMouseDown=nil;self.pendingPinURL=nil}
             if event.type == .leftMouseDragged,let url=self.pendingPinURL,let down=self.pinMouseDown {
@@ -145,29 +173,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
             return event
         }
-        clickMonitor=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){[weak self] _ in guard let self else{return};if !self.routeMenuClick(){self.dismissOutsideClick()}}
-        outsideLocalMonitor=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){[weak self] event in guard let self else{return event};if self.routeMenuClick(){return nil};self.dismissOutsideClick();return event}
+        clickMonitor=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
+            guard let self else { return }
+            let point = self.screenPoint(for: event)
+            if !self.routeMenuClick(at: point) { self.dismissOutsideClick(at: point) }
+        }
+        outsideLocalMonitor=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
+            guard let self else { return event }
+            let point = self.screenPoint(for: event)
+            if self.routeMenuClick(at: point) { return nil }
+            self.dismissOutsideClick(at: point)
+            return event
+        }
     }
-    func routeMenuClick()->Bool {
-        guard workspace == nil, panel.isVisible else { return false }
-        let mouse=NSEvent.mouseLocation
+    func routeMenuClick(at mouse: NSPoint)->Bool {
+        guard workspace == nil, tearOff == nil, panel.isVisible else { return false }
         let point=CGPoint(x:mouse.x-panel.frame.minX,y:panel.frame.maxY-mouse.y)
         if clipperBounds.contains(point){captureText();return true}
         guard menuBounds.contains(point) else{return false}
         send("toggleMenu");return true
     }
-    func dismissOutsideClick() {
-        guard workspace == nil, expanded, !panel.frame.contains(NSEvent.mouseLocation) else { return }
+    func dismissOutsideClick(at point: NSPoint) {
+        guard workspace == nil, tearOff == nil, expanded, !panel.frame.contains(point) else { return }
         send("close")
     }
     func windowDidResignKey(_ notification: Notification) {
-        if workspace == nil, notification.object as? NSWindow === panel, expanded { send("close") }
+        if workspace == nil, tearOff == nil, notification.object as? NSWindow === panel, expanded { send("close") }
     }
     func applicationDidResignActive(_ notification: Notification) {
-        if workspace == nil, expanded { send("close") }
+        if workspace == nil, tearOff == nil, expanded { send("close") }
     }
 
-    @objc func openWorkspace() {
+    private func screenPoint(for event: NSEvent) -> NSPoint {
+        if let window = event.window {
+            return window.convertPoint(toScreen: event.locationInWindow)
+        }
+        // Global monitor events have Quartz screen coordinates, with the
+        // origin at the top left of the primary display.
+        if let location = event.cgEvent?.location, let primary = NSScreen.screens.first {
+            return NSPoint(x: location.x, y: primary.frame.maxY - location.y)
+        }
+        return NSEvent.mouseLocation
+    }
+
+    private func tearOffWorkspace(_ body: [String: Any]) {
+        guard ready, expanded, panel.isVisible, workspace == nil, tearOff == nil,
+              let x = body["x"] as? Double, let y = body["y"] as? Double,
+              let width = body["width"] as? Double, let height = body["height"] as? Double,
+              let pointerX = body["pointerX"] as? Double, let pointerY = body["pointerY"] as? Double,
+              [x, y, width, height, pointerX, pointerY].allSatisfy({ $0.isFinite }),
+              width > 0, height > 0 else { return }
+
+        // WebKit reports CSS points down from the web view's top. Convert
+        // through the actual view and window (including negative display origins).
+        func screenRect(_ left: CGFloat, _ top: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
+            let originY = web.isFlipped ? web.bounds.minY + top : web.bounds.maxY - top - h
+            let rect = NSRect(x: web.bounds.minX + left, y: originY, width: w, height: h)
+            return panel.convertToScreen(web.convert(rect, to: nil))
+        }
+        let drag = TearOffDrag(panelFrame: panel.frame, paintedFrame: screenRect(x, y, width, height),
+                               grab: screenRect(pointerX, pointerY, 0, 0).origin)
+        tearOff = drag
+        let point = lastPanelPointer ?? drag.grab
+        if pinMouseDown == nil {
+            // AppKit can receive mouse-up while WebKit's threshold message
+            // is still in flight. Place at that release, without starting a drag.
+            updateTearOff(at: point, ended: true)
+            return
+        }
+        send("tearOffTracking", true)
+        tearOffGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self else { return }
+            self.updateTearOff(at: self.screenPoint(for: event), ended: event.type == .leftMouseUp)
+        }
+        updateTearOff(at: point, ended: false)
+    }
+
+    private func updateTearOff(at point: NSPoint, ended: Bool) {
+        guard let drag = tearOff else { return }
+        lastPanelPointer = point
+        // Carry the same live, stretched pixels under the mouse. The WebKit
+        // view stays in its original window throughout the held gesture.
+        panel.setFrameOrigin(drag.move(drag.panelFrame, to: point).origin)
+        if ended {
+            let dropFrame = drag.move(drag.paintedFrame, to: point)
+            stopTearOff()
+            presentWorkspace(at: dropFrame)
+            // The now-hidden rail is ready at its original display edge for docking.
+            panel.setFrame(drag.panelFrame, display: false)
+        }
+    }
+
+    private func stopTearOff() {
+        tearOff = nil
+        pinMouseDown = nil
+        pendingPinURL = nil
+        if let monitor = tearOffGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            tearOffGlobalMonitor = nil
+        }
+    }
+
+    private func cancelTearOff() {
+        guard let drag = tearOff else { return }
+        stopTearOff()
+        panel.setFrame(drag.panelFrame, display: true)
+        send("tearOffTracking", false)
+    }
+
+    @objc func openWorkspace() { presentWorkspace(at: nil) }
+
+    private func presentWorkspace(at dropFrame: NSRect?) {
+        guard tearOff == nil else { return }
         if let workspace {
             focusWindow(workspace)
             return
@@ -181,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let visible = screen.visibleFrame
         let width = min(900, visible.width - 32)
         let height = min(680, visible.height - 48)
-        let window = NSWindow(
+        let window = PandaWorkspace(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -195,15 +312,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        let size = window.frame.size
-        let centered = NSRect(
-            x: visible.midX - size.width / 2,
-            y: visible.midY - size.height / 2,
-            width: size.width,
-            height: size.height
-        )
-        let previous = workspaceFrame.flatMap { visible.contains($0) ? $0 : nil }
-        window.setFrame(previous ?? centered, display: false)
+        if let dropFrame {
+            window.placingAtDrop = true
+            window.animationBehavior = .none
+            let contentSize = window.contentRect(forFrameRect: dropFrame).size
+            window.contentMinSize = NSSize(width: min(420, contentSize.width), height: min(320, contentSize.height))
+            window.setFrame(dropFrame, display: false)
+        } else {
+            let size = window.frame.size
+            let centered = NSRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2,
+                                  width: size.width, height: size.height)
+            let previous = workspaceFrame.flatMap { visible.contains($0) ? $0 : nil }
+            window.setFrame(previous ?? centered, display: false)
+        }
 
         // Move the existing view so drafts, scroll positions and the timer stay live.
         workspace = window
@@ -212,8 +333,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         panel.contentView = nil
         window.contentView = web
         NSApp.setActivationPolicy(.regular)
-        send("workspace", ["active": true])
+        send("workspace", ["active": true, "tearOff": dropFrame != nil])
         focusWindow(window)
+        window.placingAtDrop = false
+        window.animationBehavior = .default
     }
 
     private func dockWorkspace(expand: Bool) {
@@ -298,9 +421,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     static func json(_ x:Any)->String { guard JSONSerialization.isValidJSONObject(x) || x is NSNull,let data=try? JSONSerialization.data(withJSONObject:x,options:[.fragmentsAllowed,.sortedKeys]),let value=String(data:data,encoding:.utf8) else{return "null"};return value }
     func send(_ type:String,_ payload:Any=NSNull()) { guard web != nil else{return};let data=Self.json([type,payload]);web.evaluateJavaScript("window.pandaNative?.(...\(data))",completionHandler:nil) }
-    func resize(width:Double,height:Double){let screen=selectedScreen;let w=min(max(width,240),screen.frame.width-16),h=min(max(height,selectedScreen.safeAreaInsets.top > 0 ? selectedScreen.safeAreaInsets.top : 28),screen.frame.height-15);let rect=NSRect(x:screen.frame.midX-w/2,y:screen.frame.maxY-h,width:w,height:h);if abs(panel.frame.width-w)>0.5 || abs(panel.frame.height-h)>0.5 || abs(panel.frame.minX-rect.minX)>0.5 || abs(panel.frame.minY-rect.minY)>0.5 {panel.setFrame(rect,display:true)} }
-    @objc func screenChanged(){resize(width:panel.frame.width,height:panel.frame.height);send("config",configuration())}
-    @objc func willSleep(){send("sleep");sleeping=true;panel.orderOut(nil)}
+    func resize(width:Double,height:Double){guard tearOff == nil else{return};let screen=selectedScreen;let w=min(max(width,240),screen.frame.width-16),h=min(max(height,selectedScreen.safeAreaInsets.top > 0 ? selectedScreen.safeAreaInsets.top : 28),screen.frame.height-15);let rect=NSRect(x:screen.frame.midX-w/2,y:screen.frame.maxY-h,width:w,height:h);if abs(panel.frame.width-w)>0.5 || abs(panel.frame.height-h)>0.5 || abs(panel.frame.minX-rect.minX)>0.5 || abs(panel.frame.minY-rect.minY)>0.5 {panel.setFrame(rect,display:true)} }
+    @objc func screenChanged(){cancelTearOff();resize(width:panel.frame.width,height:panel.frame.height);send("config",configuration())}
+    @objc func willSleep(){cancelTearOff();send("sleep");sleeping=true;panel.orderOut(nil)}
     @objc func didWake(){
         sleeping=false;send("wake")
         if ready { campaignBridge.poll(force:true) }
@@ -332,6 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     @objc func previewBanner(){if workspace == nil { panel.orderFrontRegardless() };send("preview")}
     @objc func toggleQuiet(){send("quiet")}
     @objc func hidePanel(){
+        cancelTearOff()
         if let workspace { workspace.orderOut(nil) }
         else { send("close"); panel.orderOut(nil) }
     }
@@ -373,6 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "menuBounds":if let x=body["x"] as? Double,let y=body["y"] as? Double,let w=body["width"] as? Double,let h=body["height"] as? Double {menuBounds=CGRect(x:x,y:y,width:w,height:h)}
         case "captureText":captureText()
         case "openWorkspace":openWorkspace()
+        case "tearOffWorkspace":tearOffWorkspace(body)
         case "dockWorkspace":dockWorkspace(expand: true)
         case "calendarConnect":calendarReader.connect()
         case "calendarRefresh":calendarReader.refresh()
@@ -389,9 +514,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "openSpotify":if let app=NSRunningApplication.runningApplications(withBundleIdentifier:"com.brave.Browser").first {app.activate(options:[])}
         case "openNotionCalendar":NSWorkspace.shared.open(URL(string:"https://calendar.notion.so")!)
         case "openCalendarApp":NSWorkspace.shared.open(URL(fileURLWithPath:"/System/Applications/Calendar.app"))
-        case "resize":if workspace == nil,let w=body["width"] as? Double,let h=body["height"] as? Double,w.isFinite,h.isFinite{expanded=body["open"] as? Bool ?? false;resize(width:w,height:h)}
+        case "resize":if workspace == nil,tearOff == nil,let w=body["width"] as? Double,let h=body["height"] as? Double,w.isFinite,h.isFinite{expanded=body["open"] as? Bool ?? false;resize(width:w,height:h)}
         case "focus":focusPanel()
-        case "collapse":if workspace == nil { expanded=false;panel.resignKey() }
+        case "collapse":if workspace == nil,tearOff == nil { expanded=false;panel.resignKey() }
         case "save":if let state=body["state"] as? [String:Any]{save(state)}
         case "sound":playCompanionSound(body["kind"] as? String ?? "timer")
         case "export":if let state=body["state"] as? [String:Any]{exportState(state)}
@@ -460,9 +585,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func draggingSession(_ session:NSDraggingSession,endedAt screenPoint:NSPoint,operation:NSDragOperation){pendingPinURL=nil;pinMouseDown=nil}
     func importState(){let dialog=NSOpenPanel();dialog.allowedContentTypes=[.json];dialog.allowsMultipleSelection=false;dialog.message="Choose a Panda backup. Import replaces your current Panda data.";NSApp.activate(ignoringOtherApps:true);dialog.begin{[weak self] result in guard result == .OK,let url=dialog.url,let self else{return};do{let data=try Data(contentsOf:url);guard data.count<5_000_000 else{throw CocoaError(.fileReadTooLarge)};let value=try JSONSerialization.jsonObject(with:data);if let old=self.currentState{try JSONSerialization.data(withJSONObject:old).write(to:self.folder.appendingPathComponent("before-import-\(Int(Date().timeIntervalSince1970)).json"),options:.atomic)};self.send("import",value)}catch{self.send("error","This file could not be imported. Your current data is unchanged.")}}}
     func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void){guard let url=action.request.url else{decisionHandler(.cancel);return};decisionHandler(url.isFileURL&&url.standardizedFileURL.path.hasPrefix(webRoot.standardizedFileURL.path+"/") ? .allow:.cancel)}
-    func webViewWebContentProcessDidTerminate(_ webView:WKWebView){ready=false;web.configuration.userContentController.removeAllUserScripts();let js="window.__PANDA_SAVED__=\(Self.json(currentState as Any? ?? NSNull()));window.__PANDA_CONFIG__=\(Self.json(configuration()));";web.configuration.userContentController.addUserScript(WKUserScript(source:js,injectionTime:.atDocumentStart,forMainFrameOnly:true));webView.reload()}
+    func webViewWebContentProcessDidTerminate(_ webView:WKWebView){cancelTearOff();ready=false;web.configuration.userContentController.removeAllUserScripts();let js="window.__PANDA_SAVED__=\(Self.json(currentState as Any? ?? NSNull()));window.__PANDA_CONFIG__=\(Self.json(configuration()));";web.configuration.userContentController.addUserScript(WKUserScript(source:js,injectionTime:.atDocumentStart,forMainFrameOnly:true));webView.reload()}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{if quitting{return .terminateNow};quitting=true;send("sleep");DispatchQueue.main.asyncAfter(deadline:.now()+0.4){sender.reply(toApplicationShouldTerminate:true)};return .terminateLater}
-    func applicationWillTerminate(_ notification:Notification){ticker?.invalidate();if let outsideLocalMonitor{NSEvent.removeMonitor(outsideLocalMonitor)};if let pinDragMonitor{NSEvent.removeMonitor(pinDragMonitor)};if let hotKey{UnregisterEventHotKey(hotKey)};if let clickMonitor{NSEvent.removeMonitor(clickMonitor)}}
+    func applicationWillTerminate(_ notification:Notification){stopTearOff();ticker?.invalidate();if let outsideLocalMonitor{NSEvent.removeMonitor(outsideLocalMonitor)};if let pinDragMonitor{NSEvent.removeMonitor(pinDragMonitor)};if let hotKey{UnregisterEventHotKey(hotKey)};if let clickMonitor{NSEvent.removeMonitor(clickMonitor)}}
 }
 let app=NSApplication.shared
 let delegate=AppDelegate()

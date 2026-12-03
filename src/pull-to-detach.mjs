@@ -19,11 +19,12 @@ export function panelPullTransform(height, travel, reducedMotion = false) {
   return `matrix3d(1,0,0,0,0,${stretchY},0,${perspectiveY},0,0,1,0,0,0,0,1)`;
 }
 
-export function bindPullToDetach(button, {paint, onActiveChange, onDetach, reducedMotion}) {
+export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTearOff, reducedMotion}) {
   const view = button.ownerDocument.defaultView;
   let pointer = null;
   let frame = 0;
   let handoffTimer = null;
+  let transferring = false;
   let travel = 0;
   let active = false;
 
@@ -71,7 +72,7 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, reduc
   }
 
   function down(event) {
-    if (pointer || handoffTimer !== null || !event.isPrimary || event.button !== 0) return;
+    if (pointer || transferring || !event.isPrimary || event.button !== 0) return;
     button.setPointerCapture(event.pointerId);
     stopFrame();
     // The panel is anchored at the top of its display. Leave room to
@@ -103,6 +104,12 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, reduc
   function move(event) {
     if (pointer?.id !== event.pointerId) return;
     pointer.latest = read(event);
+    // AppKit takes the live panel as soon as the pull breaks free. Waiting
+    // for a paint frame could miss the held part of a quick gesture.
+    if (onTearOff && pointer.latest.ready) {
+      tearOff(event, pointer.latest);
+      return;
+    }
     if (frame) return;
     frame = view.requestAnimationFrame(() => {
       frame = 0;
@@ -116,25 +123,48 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, reduc
     if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
   }
 
-  function detach() {
-    if (handoffTimer !== null) return;
-    // Keep the stretched surface and its native canvas until the host
-    // reparents the web view. Recover if the workspace could not open.
-    handoffTimer = view.setTimeout(() => {
-      handoffTimer = null;
-      rebound();
-    }, 400);
-    onDetach();
+  function handoff(action) {
+    if (transferring) return;
+    transferring = true;
+    // Recover if the host does not receive the request. Once native tracking
+    // begins, the original stretched surface stays live until the drop.
+    handoffTimer = view.setTimeout(cancelHandoff, 400);
+    action();
+  }
+
+  function clearHandoffTimer() {
+    if (handoffTimer !== null) view.clearTimeout(handoffTimer);
+    handoffTimer = null;
+  }
+
+  function cancelHandoff() {
+    if (!transferring) return;
+    clearHandoffTimer();
+    transferring = false;
+    rebound();
+  }
+
+  function tearOff(event, result) {
+    stopFrame();
+    render(Math.max(0, result.travel), true);
+    releaseCapture();
+    handoff(() => onTearOff(event));
   }
 
   function up(event) {
     if (pointer?.id !== event.pointerId) return;
     const result = read(event);
-    const shouldDetach = result.ready || !pointer.moved;
+    // Some devices deliver the final movement with mouse-up. Drop this
+    // gesture in place, even if there was no earlier threshold-crossing move.
+    if (onTearOff && result.ready) {
+      tearOff(event, result);
+      return;
+    }
+    const shouldOpen = result.ready || !pointer.moved;
     stopFrame();
     render(Math.max(0, result.travel), result.ready);
     releaseCapture();
-    if (shouldDetach) detach();
+    if (shouldOpen) handoff(onDetach);
     else rebound();
   }
 
@@ -153,19 +183,23 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, reduc
 
   // Keyboard and assistive activations do not produce a pointer sequence.
   function click(event) {
-    if (event.detail === 0 && !event.pointerType && !pointer) detach();
+    if (event.detail === 0 && !event.pointerType && !pointer) handoff(onDetach);
   }
 
   const listeners = {pointerdown: down, pointermove: move, pointerup: up,
     pointercancel: cancel, lostpointercapture: cancel, click};
   for (const [name, handler] of Object.entries(listeners)) button.addEventListener(name, handler);
   view.addEventListener('blur', cancel);
+  view.addEventListener('panda-tear-off-tracking', clearHandoffTimer);
+  view.addEventListener('panda-tear-off-cancelled', cancelHandoff);
   view.addEventListener('keydown', keyboard, true);
   return () => {
     for (const [name, handler] of Object.entries(listeners)) button.removeEventListener(name, handler);
     view.removeEventListener('blur', cancel);
+    view.removeEventListener('panda-tear-off-tracking', clearHandoffTimer);
+    view.removeEventListener('panda-tear-off-cancelled', cancelHandoff);
     view.removeEventListener('keydown', keyboard, true);
-    if (handoffTimer !== null) view.clearTimeout(handoffTimer);
+    clearHandoffTimer();
     if (pointer) releaseCapture();
     reset();
   };

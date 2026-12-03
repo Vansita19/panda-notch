@@ -115,11 +115,22 @@
   padding-bottom: 22px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduced="true"]) .app-shell.is-workspace .open-content {
+  :root:not([data-reduced="true"]) .app-shell.is-workspace:not([data-tear-off]) .open-content {
     animation: workspace-arrive 180ms cubic-bezier(.22, 1, .36, 1);
   }
 }
 @keyframes workspace-arrive {
   from { opacity: .78; transform: translateY(-6px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* During the drag AppKit moves this exact surface, including the stretched content. */
+.app-shell[data-tear-off="dragging"] .notch-surface {
+  clip-path: inset(0 0 -160px round 14px 14px 0 0);
+}
+.app-shell[data-tear-off="dragging"] :is(.notch-corner, .notch-side-status) {
+  visibility: hidden;
+}
+.app-shell[data-tear-off="dropped"] .open-content {
+  padding: 0 18px 22px;
 }

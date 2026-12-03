@@ -45,10 +45,15 @@ const openCalendar=()=>{if(native)host('openNotionCalendar');else window.open('h
 const fmt=(s:number)=>`${Math.floor(s/60).toString().padStart(2,'0')}:${(s%60).toString().padStart(2,'0')}`;
 const dateInput=(n:number)=>{const d=new Date(n);return new Date(n-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
 function load(){try{const x=window.__PANDA_SAVED__??JSON.parse(localStorage.getItem('panda-state')||'null');return x?restore(x):initialState();}catch{window.__PANDA_CONFIG__={...window.__PANDA_CONFIG__,storageWarning:'Your saved data could not be read. A backup is preserved; export this session before closing.'};return initialState();}}
+type Presentation = 'notch' | 'dragging' | 'dropped' | 'window';
+
 export default function App(){
  const [s,setS]=useState(load),[now,setNow]=useState(Date.now()),[open,setOpen]=useState(!native),[closing,setClosing]=useState(false),[addingTodo,setAddingTodo]=useState(false),[tab,setTab]=useState(()=>openingView(s,Date.now())),[section,setSection]=useState('today'),[edit,setEdit]=useState<any>(null),[toast,setToast]=useState<any>(null),[celebrate,setCelebrate]=useState(false),[config,setConfig]=useState(window.__PANDA_CONFIG__||{availableHeight:window.innerHeight-20}),[storageError,setStorageError]=useState(window.__PANDA_CONFIG__?.storageWarning||''),[drag,setDrag]=useState<string|null>(null),[peek,setPeek]=useState(false),[petLine,setPetLine]=useState(''),[calendarInfo,setCalendarInfo]=useState<any>({status:'notConnected',calendars:[]});
  const [planning,setPlanning]=useState(false),[planningLayout,setPlanningLayout]=useState(false),[planningContracting,setPlanningContracting]=useState(false),[plannerGeometry,setPlannerGeometry]=useState<{width:number;workspaceHeight:number;taskViewportHeight:number}|null>(null),[music,setMusic]=useState<any>(null),[showNavigation,setShowNavigation]=useState(()=>openingView(s,Date.now())!=='today');
- const [workspaceOpen,setWorkspaceOpen]=useState(false),workspaceRef=useRef(false);
+ const [presentation,setPresentation]=useState<Presentation>('notch');
+ const presentationRef=useRef<Presentation>('notch');
+ const present=(next:Presentation)=>{presentationRef.current=next;setPresentation(next);};
+ const workspaceOpen=presentation==='window'||presentation==='dropped';
  const [pullActive,setPullActive]=useState(false);
  const canPullToWindow=open&&!workspaceOpen&&native&&config.workspaceSupported===true;
  const openWorkspace=()=>host('openWorkspace');
@@ -69,7 +74,7 @@ export default function App(){
  const resetPlanner=()=>{plannerMotion.current?.finish(surface.current);planningRef.current=false;contractionRef.current=false;pendingTodoPeriod.current=null;pendingTaskScroll.current=null;pendingCompactScroll.current=null;setPlanning(false);setPlanningLayout(false);setPlanningContracting(false);};
  const setPlannerExpanded=(expanded:boolean)=>{
   if(planningRef.current===expanded)return;
-  if(surface.current&&!workspaceRef.current)plannerMotion.current?.capture(surface.current);
+  if(surface.current&&presentationRef.current==='notch')plannerMotion.current?.capture(surface.current);
   compactPaintHeight.current=null;
   planningRef.current=expanded;
   if(expanded){pendingTaskScroll.current=contractionRef.current?(layout.current?.querySelector<HTMLElement>('.task-list')?.scrollTop||0):(view.current?.scrollTop||0);pendingCompactScroll.current=null;pendingTodoPeriod.current=null;contractionRef.current=false;setPlanningContracting(false);setPlanningLayout(true);setPlanning(true);return;}
@@ -77,7 +82,7 @@ export default function App(){
   pendingCompactScroll.current=list?.scrollTop||0;
   setPlannerGeometry({width:surface.current?.offsetWidth||400,workspaceHeight:workspace?.offsetHeight||487,taskViewportHeight:list?.clientHeight||0});
   contractionRef.current=true;setPlanningContracting(true);setPlanning(false);
-  if(workspaceRef.current)finishPlannerContraction();
+  if(presentationRef.current!=='notch')finishPlannerContraction();
  };
  const changeTodoPeriod=(period:TodoPeriod)=>{setManualHeightView(null);setRenamingTask(null);if(period==='month'&&(planningRef.current||contractionRef.current)){pendingTodoPeriod.current=period;setPlannerExpanded(false);return;}pendingTodoPeriod.current=null;setTodoPeriod(period);};
  const petTimer=useRef<any>(null),petIndex=useRef(0);
@@ -98,8 +103,8 @@ export default function App(){
  useEffect(()=>()=>{clearTimeout(petTimer.current);clearTimeout(celebrateTimer.current);clearTimeout(completionTimer.current);},[]);
  // Inputs match :focus-visible even after pointer clicks in WebKit. Track navigation intent explicitly.
  useEffect(()=>{const root=document.documentElement;root.dataset.inputModality='pointer';const pointer=()=>{root.dataset.inputModality='pointer';};const keyboard=(e:KeyboardEvent)=>{if(['Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(e.key)||(e.ctrlKey&&e.altKey&&e.code==='Space')||((e.metaKey||e.ctrlKey)&&e.key==='n'))root.dataset.inputModality='keyboard';};document.addEventListener('pointerdown',pointer,true);document.addEventListener('keydown',keyboard,true);return()=>{document.removeEventListener('pointerdown',pointer,true);document.removeEventListener('keydown',keyboard,true);};},[]);
- const expand=(target?:string)=>{if(workspaceRef.current&&target===undefined){host('focus');return;}const view=openingView(stateRef.current,Date.now(),target);clearTimeout(petTimer.current);setPetLine('');setClosing(false);openRef.current=true;setOpen(true);setPeek(false);selectView(view);setShowNavigation(view!=='today');host('focus');};
- const close=()=>{if(workspaceRef.current)return;cancelTaskCelebration();clearTimeout(petTimer.current);setPetLine('');if(!openRef.current){if(stateRef.current.alert)dispatch({type:'dismissAlert'});return;}openRef.current=false;setOpen(false);setClosing(true);setPeek(false);if(stateRef.current.alert)dispatch({type:'dismissAlert'});host('collapse');};
+ const expand=(target?:string)=>{if(presentationRef.current!=='notch'&&target===undefined){host('focus');return;}const view=openingView(stateRef.current,Date.now(),target);clearTimeout(petTimer.current);setPetLine('');setClosing(false);openRef.current=true;setOpen(true);setPeek(false);selectView(view);setShowNavigation(view!=='today');host('focus');};
+ const close=()=>{if(presentationRef.current!=='notch')return;cancelTaskCelebration();clearTimeout(petTimer.current);setPetLine('');if(!openRef.current){if(stateRef.current.alert)dispatch({type:'dismissAlert'});return;}openRef.current=false;setOpen(false);setClosing(true);setPeek(false);if(stateRef.current.alert)dispatch({type:'dismissAlert'});host('collapse');};
  const openTodayTasks=()=>{pendingTodoPeriod.current=null;setTodoPeriod('today');expand('tasks');};
  const navigate=(target:string)=>{selectView(target);setEdit(null);setShowNavigation(true);};
  const capture=()=>{document.documentElement.dataset.inputModality='keyboard';pendingTodoPeriod.current=null;setTodoPeriod('today');setAddingTodo(true);setEdit(null);setSection('today');expand('tasks');setTimeout(()=>input.current?.focus(),120);};
@@ -108,15 +113,23 @@ export default function App(){
   if(type==='tick'){setNow(payload);setS((x:any)=>advance(x,payload));}
   if(type==='campaignBrief'){try{const brief=validateCampaignBrief(payload,Date.now());dispatch({type:'campaignBrief',brief});setCampaignBriefError('');}catch(error:any){setCampaignBriefError(error.message);}}
   if(type==='campaignBridgeStatus'){const failed=!['ready','saved','missing'].includes(payload?.status);if(payload?.operation==='progress')setCampaignProgressError(failed?'Progress could not be shared with your coach. Saved tasks remain here.':'');else if(failed)setCampaignBriefError('Guidance could not be read. Your saved routine is unchanged.');else if(payload?.status==='missing')setCampaignBriefError('');}
+  if(type==='tearOffTracking'){
+   if(payload===true){
+    present('dragging');
+    window.dispatchEvent(new Event('panda-tear-off-tracking'));
+   }else if(presentationRef.current==='dragging'){
+    present('notch');
+    window.dispatchEvent(new Event('panda-tear-off-cancelled'));
+   }
+  }
   if(type==='workspace'){
    const active=payload?.active===true,show=active||payload?.expand!==false;
-   workspaceRef.current=active;
+   present(active?(payload?.tearOff?'dropped':'window'):'notch');
    openRef.current=show;
    clearTimeout(petTimer.current);
    setPetLine('');
    setClosing(false);
    setPeek(false);
-   setWorkspaceOpen(active);
    setOpen(show);
    finishPlannerContraction();
   }
@@ -134,7 +147,7 @@ export default function App(){
   if(type==='preview')dispatch({type:'nudge'});
  };host('ready');const interval=native?null:setInterval(()=>{const n=Date.now();setNow(n);setS((x:any)=>advance(x,n));},1000);return()=>{if(interval)clearInterval(interval);delete window.pandaNative;};},[]);
  useEffect(()=>{const buttons=[['.menu-toggle','menuBounds'],['.clipper-toggle','clipperBounds']];const report=()=>{for(const [selector,type] of buttons){const button=document.querySelector(selector);if(!button){host(type,{x:0,y:0,width:0,height:0});continue;}const {x,y,width,height}=button.getBoundingClientRect();host(type,{x,y,width,height});}};report();const observer=new ResizeObserver(report);observer.observe(document.documentElement);for(const [selector] of buttons){const button=document.querySelector(selector);if(button)observer.observe(button);}return()=>observer.disconnect();},[]);
- useEffect(()=>{const outside=(e:PointerEvent)=>{if(openRef.current&&!workspaceRef.current&&!layout.current?.contains(e.target as Node)&&!toastPosition.current?.contains(e.target as Node))close();};document.addEventListener('pointerdown',outside);return()=>document.removeEventListener('pointerdown',outside);},[]);
+ useEffect(()=>{const outside=(e:PointerEvent)=>{if(openRef.current&&presentationRef.current==='notch'&&!layout.current?.contains(e.target as Node)&&!toastPosition.current?.contains(e.target as Node))close();};document.addEventListener('pointerdown',outside);return()=>document.removeEventListener('pointerdown',outside);},[]);
  useEffect(()=>{if(!closing||open)return;const timeout=setTimeout(()=>{setClosing(false);setEdit(null);},notchMotion.close+100);return()=>clearTimeout(timeout);},[closing,open]);
  useEffect(()=>{try{if(native)host('save',{state:s});else localStorage.setItem('panda-state',JSON.stringify(s));for(const [id,waiter] of taskRestoreWaiters.current){if(s.tasks.some((task:any)=>task.id===id)){clearTimeout(waiter.timer);taskRestoreWaiters.current.delete(id);waiter.resolve();}}}catch{setStorageError('Could not save. Export a backup before closing.');}},[s]);
  // Native messages are ordered: the state save above completes before this projection is accepted.
@@ -146,7 +159,7 @@ export default function App(){
  useEffect(()=>{if(s.timer.completedAt===heardCompletion.current)return;heardCompletion.current=s.timer.completedAt;if(s.timer.completedAt&&s.settings.sound)playPandaSound('timer');},[s.timer.completedAt,s.settings.sound]);
  useEffect(()=>{if(shouldPlayReminder(s,s.alert))playPandaSound('reminder');},[s.alert?.id]);
  useEffect(()=>{if(!s.alert||!['wellness','event'].includes(s.alert.kind))return;const id=s.alert.id;const timeout=setTimeout(()=>dispatch({type:'dismissAlert',id}),Math.max(0,(s.alert.kind==='wellness'?reminderDisplayMs(s):3000)-(Date.now()-s.alert.at)));return()=>clearTimeout(timeout);},[s.alert?.id]);
- useEffect(()=>{const fn=(e:KeyboardEvent)=>{if(e.key==='Escape'&&(!workspaceRef.current||edit||tab==='settings')){e.preventDefault();if(edit)setEdit(null);else if(tab==='settings')selectView(resumeView(stateRef.current));else close();}if((e.metaKey||e.ctrlKey)&&e.key==='n'){e.preventDefault();capture();}};window.addEventListener('keydown',fn);return()=>window.removeEventListener('keydown',fn);},[edit,tab]);
+ useEffect(()=>{const fn=(e:KeyboardEvent)=>{if(e.key==='Escape'&&(presentationRef.current==='notch'||edit||tab==='settings')){e.preventDefault();if(edit)setEdit(null);else if(tab==='settings')selectView(resumeView(stateRef.current));else close();}if((e.metaKey||e.ctrlKey)&&e.key==='n'){e.preventDefault();capture();}};window.addEventListener('keydown',fn);return()=>window.removeEventListener('keydown',fn);},[edit,tab]);
  const mascotName=s.settings.mascotName?.trim()||'Bubu';
  const calendarAlert=s.alert&&['event','task'].includes(s.alert.kind)?s.alert:null;
  const inlineAlert=calendarAlert?null:s.alert;
@@ -254,7 +267,7 @@ export default function App(){
  const taskMeta=(task:any)=>{const time=taskSchedule(task);return time?<span className="task-meta"><span className="task-scheduled-time" aria-hidden={planning}>({clock(time.start,time.local?'Asia/Kolkata':undefined)}–{clock(time.end,time.local?'Asia/Kolkata':undefined)})</span></span>:null;};
  const row=(t:any,node?:React.ReactNode,schedule?:React.ReactNode,connectionActive=false)=><motion.div initial={{opacity:0,y:-7}} animate={{opacity:1,y:0}} exit={{opacity:0,x:20}} transition={{type:'spring',stiffness:450,damping:32}} key={t.id} data-delete-task={t.id} data-delete-kind="task" data-linked-task={t.id} className={`task-row ${connectionActive?'is-connection-active':''} ${t.done?'done':''} ${drag===t.id?'dragging':''}`} draggable={!t.done&&renamingTask!==t.id} onClick={e=>{if((e.target as HTMLElement).closest('button,input,textarea,select,[role=checkbox]'))return;setPlannerExpanded(true);}} onDragStart={()=>setDrag(t.id)} onDragEnd={()=>setDrag(null)} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(drag&&drag!==t.id){const ids=s.tasks.map((x:any)=>x.id).filter((id:string)=>id!==drag);ids.splice(ids.indexOf(t.id),0,drag);dispatch({type:'reorder',ids});}setDrag(null);}}>
  <Checkbox checked={t.done} onCheckedChange={()=>complete(t)} aria-label={`${t.done?'Reopen':'Complete'} ${t.title}`}/>{renamingTask===t.id?<div className="task-text"><InlineTaskName title={t.title} onSave={title=>renameTask(t.id,title)} onDone={()=>setRenamingTask(current=>current===t.id?null:current)} onError={notify}/>{taskMeta(t)}</div>:<div className="task-text" onClick={()=>setPlannerExpanded(true)}><button type="button" tabIndex={0} className="task-title" aria-keyshortcuts="Delete Backspace" onClick={()=>setPlannerExpanded(true)}>{t.title}</button>{taskMeta(t)}</div>}<div className="row-actions"><button aria-label={`Delete ${t.title}`} onClick={()=>remove(t)}><X size={13}/></button>{schedule}</div><TaskPriority priority={t.priority??'medium'} className="task-row-priority" onChange={priority=>dispatch({type:'taskPriority',id:t.id,priority})}/>{node}</motion.div>;
- return <MotionConfig reducedMotion={s.settings.reducedMotion?'always':'user'}><div data-pull-enabled={canPullToWindow||undefined} data-planner-contracting={planningContracting&&tab==='tasks'&&(open||closing)?'true':undefined} data-planning={planning&&tab==='tasks'&&(open||closing)?'true':undefined} data-sized={s.settings.notchSize?'true':undefined} data-manual-height={manualHeightView===contentView?'true':undefined} data-view={tab} data-height-view={s.settings.notchSize?.heightView} className={`app-shell ${tab==='today'?'is-menu-home':''} ${native?'native':'preview'} ${workspaceOpen?'is-workspace':open||closing?'is-open':''} ${closing?'is-closing':''} ${expanded?'expanded':'collapsed'} ${celebrate?'celebrating':''} ${petLine&&!open&&!inlineAlert?'has-pet-bubble':''}`} style={{'--safe-top':`${config.safeTop>0?config.safeTop:28}px`,'--panel-width':`${panelWidth}px`,'--open-panel-width':`${openPanelWidth}px`,'--planner-layout-width':`${plannerGeometry?.width||panelWidth}px`,'--planner-workspace-height':`${plannerGeometry?.workspaceHeight||487}px`,'--planner-task-viewport-height':`${plannerGeometry?.taskViewportHeight||0}px`,'--task-column-width':`${Math.min(s.settings.notchSize?.width||400,screen.availWidth-60)-36}px`,'--user-height':`${s.settings.notchSize?.height||360}px`,'--open-height':tab==='today'&&!inlineAlert?(next?'230px':'240px'):'360px','--screen-height':`${config.availableHeight||800}px`,'--alert-height':inlineAlert?(inlineAlert.kind==='wellness'?'165px':'64px'):'0px'} as React.CSSProperties}>
+ return <MotionConfig reducedMotion={s.settings.reducedMotion?'always':'user'}><div data-tear-off={presentation==='dragging'||presentation==='dropped'?presentation:undefined} data-pull-enabled={canPullToWindow||undefined} data-planner-contracting={planningContracting&&tab==='tasks'&&(open||closing)?'true':undefined} data-planning={planning&&tab==='tasks'&&(open||closing)?'true':undefined} data-sized={s.settings.notchSize?'true':undefined} data-manual-height={manualHeightView===contentView?'true':undefined} data-view={tab} data-height-view={s.settings.notchSize?.heightView} className={`app-shell ${tab==='today'?'is-menu-home':''} ${native?'native':'preview'} ${workspaceOpen?'is-workspace':open||closing?'is-open':''} ${closing?'is-closing':''} ${expanded?'expanded':'collapsed'} ${celebrate?'celebrating':''} ${petLine&&!open&&!inlineAlert?'has-pet-bubble':''}`} style={{'--safe-top':`${config.safeTop>0?config.safeTop:28}px`,'--panel-width':`${panelWidth}px`,'--open-panel-width':`${openPanelWidth}px`,'--planner-layout-width':`${plannerGeometry?.width||panelWidth}px`,'--planner-workspace-height':`${plannerGeometry?.workspaceHeight||487}px`,'--planner-task-viewport-height':`${plannerGeometry?.taskViewportHeight||0}px`,'--task-column-width':`${Math.min(s.settings.notchSize?.width||400,screen.availWidth-60)-36}px`,'--user-height':`${s.settings.notchSize?.height||360}px`,'--open-height':tab==='today'&&!inlineAlert?(next?'230px':'240px'):'360px','--screen-height':`${config.availableHeight||800}px`,'--alert-height':inlineAlert?(inlineAlert.kind==='wellness'?'165px':'64px'):'0px'} as React.CSSProperties}>
  <div className="notch-surface" ref={surface}>
  {showSideStatus&&<NotchSideStatus done={todayProgress.done} total={todayProgress.total}
   closing={closing} timerRunning={s.timer.running} timerLabel={fmt(seconds)} onTasks={openTodayTasks} onFocus={()=>expand('focus')}/>}
@@ -268,7 +281,7 @@ export default function App(){
  <header className="panel-heading"><span className="panel-date"><strong>{new Date(now).getDate()}</strong><span> {new Date(now).toLocaleDateString('en-GB',{month:'long'})}, {new Date(now).toLocaleDateString('en-GB',{weekday:'long'})}</span></span>{native&&config.workspaceSupported===true&&open&&<WorkspaceAction active={workspaceOpen} onOpen={openWorkspace} onDock={()=>host('dockWorkspace')}/>}<Button variant="ghost" size="sm" className="icon-button" aria-label={tab==='settings'?`Back to ${navigationOptions.find(option=>option.value===resumeView(s))?.label||'Menu'}`:'Preferences'} onClick={()=>selectView(tab==='settings'?resumeView(stateRef.current):'settings')}>{tab==='settings'?<ArrowLeft size={14}/>:<Settings size={14}/>}</Button></header>
  {storageError&&<div className="error" role="alert">{storageError}<button onClick={exportData}>Export backup</button></div>}
  <div className="panel-body" ref={panelBody}>
- {tab!=='settings'&&(showNavigation||workspaceOpen)&&<SegmentedControl variant="notch" className="panda-tabs" label="Panda views" value={tab} onValueChange={navigate} options={navigationOptions}/>}
+ {tab!=='settings'&&(showNavigation||presentation==='window')&&<SegmentedControl variant="notch" className="panda-tabs" label="Panda views" value={tab} onValueChange={navigate} options={navigationOptions}/>}
 
  <div className="view-scroll" ref={view}>
  {edit?<Editor item={edit} onClose={()=>setEdit(null)} onSave={(a:any)=>{dispatch(a);setEdit(null);}} onDelete={()=>{if(edit.kind==='task')remove(edit);else dispatch({type:'deleteEvent',id:edit.id});setEdit(null);}} onPin={()=>{dispatch({type:'pin',id:edit.id});setEdit(null);}} onMove={(delta:number)=>{dispatch({type:'move',id:edit.id,delta});notify('Task moved');}}/>:
@@ -284,7 +297,9 @@ export default function App(){
 
  </div></div><div className="toast-position" ref={toastPosition}>
  {canPullToWindow&&<div className="notch-pull-anchor">
-  <PullToDetach onDetach={openWorkspace} onActiveChange={setPullActive} reducedMotion={s.settings.reducedMotion}/>
+  <PullToDetach onDetach={openWorkspace}
+   onTearOff={config.tearOffSupported===true?geometry=>host('tearOffWorkspace',geometry):undefined}
+   onActiveChange={setPullActive} reducedMotion={s.settings.reducedMotion}/>
  </div>}
  <div className="notch-feedback-stack"><AnimatePresence>{calendarAlert&&<motion.div className="calendar-notice-layer" key={`calendar-${calendarAlert.id}`} initial={{opacity:0,transform:'translateY(6px) scale(.98)'}} animate={{opacity:1,transform:'translateY(0px) scale(1)'}} exit={{opacity:0,transform:'translateY(4px)'}} transition={{duration:.18,ease:[.23,1,.32,1]}}><CalendarNotice alert={calendarAlert} now={now} onDismiss={()=>dispatch({type:'dismissAlert',id:calendarAlert.id})} onSnooze={()=>dispatch({type:'snoozeAlert',id:calendarAlert.id})}/></motion.div>}{toast&&open&&<motion.div className="toast" key={toast.text} role="status" initial={{opacity:0,y:6,scale:.98}} animate={{opacity:1,y:0,scale:1}} exit={{opacity:0,y:4}} transition={{duration:.18}}><span className={`toast-symbol ${toast.text.includes('removed')?'neutral':''}`} aria-hidden="true">{toast.text.includes('removed')?<Trash2 size={12}/>:<Check size={13}/>}</span><span className="toast-message">{toast.text}</span>{toast.undo&&<Button variant="secondary" size="sm" onClick={()=>{setToast(null);toast.undo();}}>Undo</Button>}</motion.div>}</AnimatePresence></div></div></div></div></MotionConfig>;
 }

@@ -21,12 +21,13 @@ test('the whole panel follows the pull with a fixed top edge and the grip on its
   assert.equal(panelPullTransform(0,60), '');
 });
 
-function fixture(reduced = false) {
+function fixture(reduced = false, supportsTearOff = true) {
   const button = new EventTarget();
   const view = new EventTarget();
   const frames = new Map();
   const timers = new Map();
   const active = [];
+  const tearOffs = [];
   let clock = 0, nextFrame = 0, travel = 0, ready = false, opened = 0, capture = null;
   view.performance = {now: () => clock};
   view.screen = {height: 900};
@@ -46,10 +47,11 @@ function fixture(reduced = false) {
     paint: (value, armed) => { travel = value; ready = armed; },
     onActiveChange: value => active.push(value),
     onDetach: () => { opened++; },
+    onTearOff: supportsTearOff ? event => tearOffs.push([event.clientX, event.clientY]) : undefined,
   });
   function send(type, y, extra = {}) {
     const event = Object.assign(new Event(type, {cancelable: true}), {
-      screenX: 100, screenY: y, clientY: y, pointerId: 1, isPrimary: true, button: 0, ...extra,
+      screenX: 100, screenY: y, clientX: 92, clientY: y, pointerId: 1, isPrimary: true, button: 0, ...extra,
     });
     (type === 'keydown' || type === 'blur' ? view : button).dispatchEvent(event);
     return event;
@@ -67,35 +69,100 @@ function fixture(reduced = false) {
       callback(clock);
     }
   }
-  return {active, send, advance, dispose, snapshot: () => ({travel,ready,opened,capture})};
+  const accept = () => view.dispatchEvent(new Event('panda-tear-off-tracking'));
+  const cancelHandoff = () => view.dispatchEvent(new Event('panda-tear-off-cancelled'));
+  return {active, tearOffs, send, advance, accept, cancelHandoff, dispose, snapshot: () => ({travel,ready,opened,capture})};
 }
 
-test('the pull tracks the pointer, gains resistance, and detaches exactly once on release', () => {
+test('a held pull tears off immediately and stays stretched until the native drop', () => {
   const f = fixture();
   f.send('pointerdown', 300);
   f.send('pointermove', 340);
   f.advance(16);
   assert.equal(f.snapshot().travel, 40);
-  f.send('pointermove', 400);
-  f.advance(16);
-  assert.ok(f.snapshot().travel > 48 && f.snapshot().travel < 96);
-  assert.equal(f.snapshot().ready, true);
-  assert.equal(f.snapshot().opened, 0);
-  f.send('pointerup', 400);
-  f.send('lostpointercapture', 400);
-  f.send('click', 400, {detail: 1});
+  f.send('pointermove', 373);
+  assert.deepEqual(f.tearOffs, [[92,373]], 'native handoff precedes the next animation frame');
+  const atThreshold = f.snapshot();
+  assert.ok(atThreshold.travel > 48 && atThreshold.travel < 96);
+  assert.equal(atThreshold.capture, null);
+  assert.equal(atThreshold.ready, true);
+  f.accept();
+  f.send('pointermove', 480);
+  f.send('pointermove', 302);
+  f.send('lostpointercapture', 302);
+  f.send('blur', 302);
+  f.advance(1600);
+  f.send('pointerup', 410);
+  f.send('click', 410, {detail: 1});
   f.send('click', 0, {detail: 0});
-  assert.ok(f.snapshot().travel > 0);
+  assert.deepEqual(f.snapshot(), atThreshold);
+  assert.equal(f.tearOffs.length, 1);
   assert.deepEqual(f.active, [true]);
   f.dispose();
-  assert.deepEqual(f.snapshot(), {opened:1,travel:0,ready:false,capture:null});
+  assert.deepEqual(f.snapshot(), {opened:0,travel:0,ready:false,capture:null});
   assert.deepEqual(f.active, [true,false]);
 });
 
-test('pulling past the threshold and back can rebound and be grabbed again', () => {
+test('native cancellation frees the same grip for retry before or after acknowledgment', () => {
+  for (const acknowledged of [false, true]) {
+    const f = fixture();
+    f.send('pointerdown', 300);
+    f.send('pointermove', 380);
+    if (acknowledged) f.accept();
+    f.cancelHandoff();
+    f.advance(390);
+    assert.equal(f.snapshot().travel, 0);
+    f.send('pointerdown', 300);
+    f.send('pointermove', 390);
+    f.accept();
+    f.advance(1200);
+    assert.equal(f.snapshot().ready, true, 'the previous timeout cannot cancel the new drag');
+    assert.equal(f.tearOffs.length, 2);
+    f.dispose();
+  }
+});
+
+test('a coalesced final move drops in place without opening the centered window', () => {
+  const f = fixture();
+  f.send('pointerdown', 300);
+  f.send('pointerup', 402, {screenX:115, clientX:107});
+  f.accept();
+  assert.deepEqual(f.tearOffs, [[107,402]]);
+  assert.equal(f.snapshot().opened, 0);
+});
+
+test('a missing handoff acknowledgment releases the grip for another gesture', () => {
   const f = fixture();
   f.send('pointerdown', 300);
   f.send('pointermove', 400);
+  f.advance(401);
+  f.advance(400);
+  assert.equal(f.snapshot().travel, 0);
+  f.send('pointerdown', 300);
+  f.send('pointermove', 400);
+  assert.equal(f.tearOffs.length, 2);
+});
+
+test('a click still opens normally and older hosts can detach on release', () => {
+  const f = fixture(false, false);
+  f.send('pointerdown', 300);
+  f.send('pointermove', 400);
+  f.advance(16);
+  assert.equal(f.snapshot().opened, 0);
+  f.send('pointerup', 400);
+  assert.equal(f.snapshot().opened, 1);
+  const clicks = fixture();
+  clicks.send('pointerdown', 300);
+  clicks.send('pointerup', 301);
+  clicks.send('click', 301, {detail:1});
+  assert.equal(clicks.snapshot().opened, 1);
+  assert.deepEqual(clicks.tearOffs, []);
+});
+
+test('a short pull can rebound and be grabbed again', () => {
+  const f = fixture();
+  f.send('pointerdown', 300);
+  f.send('pointermove', 355);
   f.advance(16);
   f.send('pointerup', 345);
   f.advance(32);
@@ -114,7 +181,7 @@ test('cancellation, lost capture, Escape and blur never open the workspace', () 
   for (const type of ['pointercancel','lostpointercapture','keydown','blur']) {
     const f = fixture(true);
     f.send('pointerdown', 300);
-    f.send('pointermove', 405);
+    f.send('pointermove', 360);
     f.advance(16);
     const event = f.send(type, 405, {key: 'Escape'});
     if (type === 'keydown') assert.equal(event.defaultPrevented, true);
@@ -122,19 +189,22 @@ test('cancellation, lost capture, Escape and blur never open the workspace', () 
     f.send('click', 405, {detail: 1});
     assert.deepEqual(f.snapshot(), {opened:0,travel:0,ready:false,capture:null});
     assert.deepEqual(f.active, [true,false]);
+    assert.deepEqual(f.tearOffs, []);
   }
 });
 
 test('a short pull works at the bottom of a full-height panel, and horizontal drags do not detach', () => {
   const f = fixture(true);
   f.send('pointerdown', 868);
-  f.send('pointerup', 892);
-  assert.equal(f.snapshot().opened, 1);
+  f.send('pointermove', 892);
+  assert.equal(f.tearOffs.length, 1);
+  assert.equal(f.snapshot().opened, 0);
   f.advance(400);
   assert.equal(f.snapshot().travel, 0, 'return to rest when the host does not detach');
   f.send('pointerdown', 300);
   f.send('pointerup', 375, {screenX: 220});
-  assert.equal(f.snapshot().opened, 1);
+  assert.equal(f.tearOffs.length, 1);
+  assert.equal(f.snapshot().opened, 0);
 });
 
 test('keyboard activation works and removing a grip cancels the active gesture', () => {
@@ -142,7 +212,7 @@ test('keyboard activation works and removing a grip cancels the active gesture',
   f.send('click', 0, {detail: 0});
   f.advance(400);
   f.send('pointerdown', 300);
-  f.send('pointermove', 390);
+  f.send('pointermove', 340);
   f.dispose();
   f.advance(400);
   f.send('pointerup', 390);
