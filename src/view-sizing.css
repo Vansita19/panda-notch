@@ -142,7 +142,7 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* During the drag AppKit moves this exact surface, including the stretched content. */
+/* The floating panel has its own top corners as soon as it leaves the notch. */
 .app-shell[data-tear-off="dragging"] .notch-surface {
   clip-path: inset(0 0 -160px round 14px 14px 0 0);
 }

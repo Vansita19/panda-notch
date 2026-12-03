@@ -21,7 +21,7 @@ test('the whole panel follows the pull with a fixed top edge and the grip on its
   assert.equal(panelPullTransform(0,60), '');
 });
 
-function fixture(reduced = false, supportsTearOff = true) {
+function fixture(reduced = false, supportsTearOff = true, supportsSettle = true) {
   const button = new EventTarget();
   const view = new EventTarget();
   const frames = new Map();
@@ -29,6 +29,7 @@ function fixture(reduced = false, supportsTearOff = true) {
   const active = [];
   const tearOffs = [];
   let clock = 0, nextFrame = 0, travel = 0, ready = false, opened = 0, capture = null;
+  let detached = false, settled = 0;
   view.performance = {now: () => clock};
   view.screen = {height: 900};
   view.requestAnimationFrame = callback => { frames.set(++nextFrame, callback); return nextFrame; };
@@ -44,10 +45,11 @@ function fixture(reduced = false, supportsTearOff = true) {
   button.releasePointerCapture = () => { capture = null; };
   const dispose = bindPullToDetach(button, {
     reducedMotion: () => reduced,
-    paint: (value, armed) => { travel = value; ready = armed; },
+    paint: (value, armed, free) => { travel = value; ready = armed; detached = free; },
     onActiveChange: value => active.push(value),
     onDetach: () => { opened++; },
     onTearOff: supportsTearOff ? event => tearOffs.push([event.clientX, event.clientY]) : undefined,
+    onTearOffSettled: supportsSettle ? () => { settled++; } : undefined,
   });
   function send(type, y, extra = {}) {
     const event = Object.assign(new Event(type, {cancelable: true}), {
@@ -71,10 +73,11 @@ function fixture(reduced = false, supportsTearOff = true) {
   }
   const accept = () => view.dispatchEvent(new Event('panda-tear-off-tracking'));
   const cancelHandoff = () => view.dispatchEvent(new Event('panda-tear-off-cancelled'));
-  return {active, tearOffs, send, advance, accept, cancelHandoff, dispose, snapshot: () => ({travel,ready,opened,capture})};
+  return {active, tearOffs, send, advance, accept, cancelHandoff, dispose,
+    release: () => ({detached, settled}), snapshot: () => ({travel,ready,opened,capture})};
 }
 
-test('a held pull tears off immediately and stays stretched until the native drop', () => {
+test('a held pull rebounds at detachment and stays at rest as dragging continues', () => {
   const f = fixture();
   f.send('pointerdown', 300);
   f.send('pointermove', 340);
@@ -87,6 +90,15 @@ test('a held pull tears off immediately and stays stretched until the native dro
   assert.equal(atThreshold.capture, null);
   assert.equal(atThreshold.ready, true);
   f.accept();
+  assert.deepEqual(f.release(), {detached:true,settled:0});
+  assert.equal(f.snapshot().travel, atThreshold.travel);
+  f.advance(40);
+  assert.ok(f.snapshot().travel > 0 && f.snapshot().travel < atThreshold.travel);
+  f.accept(); // Duplicate acknowledgments do not start another spring.
+  f.advance(88);
+  assert.ok(f.snapshot().travel < 0 && Math.abs(f.snapshot().travel) < atThreshold.travel*.07);
+  f.advance(160);
+  assert.deepEqual(f.release(), {detached:true,settled:1});
   f.send('pointermove', 480);
   f.send('pointermove', 302);
   f.send('lostpointercapture', 302);
@@ -95,12 +107,30 @@ test('a held pull tears off immediately and stays stretched until the native dro
   f.send('pointerup', 410);
   f.send('click', 410, {detail: 1});
   f.send('click', 0, {detail: 0});
-  assert.deepEqual(f.snapshot(), atThreshold);
+  assert.deepEqual(f.snapshot(), {opened:0,travel:0,ready:false,capture:null});
+  assert.deepEqual(f.release(), {detached:true,settled:1});
   assert.equal(f.tearOffs.length, 1);
   assert.deepEqual(f.active, [true]);
   f.dispose();
   assert.deepEqual(f.snapshot(), {opened:0,travel:0,ready:false,capture:null});
   assert.deepEqual(f.active, [true,false]);
+});
+
+test('reduced motion settles immediately and older native hosts retain their original handoff', () => {
+  const reduced = fixture(true);
+  reduced.send('pointerdown', 300);
+  reduced.send('pointermove', 382);
+  reduced.accept();
+  assert.equal(reduced.snapshot().travel, 0);
+  assert.deepEqual(reduced.release(), {detached:true,settled:1});
+  const older = fixture(false, true, false);
+  older.send('pointerdown', 300);
+  older.send('pointermove', 382);
+  const before = older.snapshot();
+  older.accept();
+  older.advance(1500);
+  assert.deepEqual(older.snapshot(), before);
+  assert.deepEqual(older.release(), {detached:false,settled:0});
 });
 
 test('native cancellation frees the same grip for retry before or after acknowledgment', () => {
@@ -112,11 +142,12 @@ test('native cancellation frees the same grip for retry before or after acknowle
     f.cancelHandoff();
     f.advance(390);
     assert.equal(f.snapshot().travel, 0);
+    assert.deepEqual(f.release(), {detached:false,settled:0});
     f.send('pointerdown', 300);
     f.send('pointermove', 390);
     f.accept();
     f.advance(1200);
-    assert.equal(f.snapshot().ready, true, 'the previous timeout cannot cancel the new drag');
+    assert.deepEqual(f.release(), {detached:true,settled:1}, 'the previous timeout cannot cancel the new drag');
     assert.equal(f.tearOffs.length, 2);
     f.dispose();
   }
@@ -129,6 +160,9 @@ test('a coalesced final move drops in place without opening the centered window'
   f.accept();
   assert.deepEqual(f.tearOffs, [[107,402]]);
   assert.equal(f.snapshot().opened, 0);
+  assert.equal(f.release().settled, 0);
+  f.advance(300);
+  assert.deepEqual(f.release(), {detached:true,settled:1});
 });
 
 test('a missing handoff acknowledgment releases the grip for another gesture', () => {

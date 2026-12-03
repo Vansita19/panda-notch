@@ -156,6 +156,22 @@ test('a tall panel leaves physical room for pulling under notices without resizi
  f.dispose();
 });
 
+test('a held tear-off keeps its measured height and catches up after cancellation',()=>{
+ const f=fixture();
+ f.render('tasks',true,300,{pullReserve:112});
+ const observer=f.observers.find(o=>o.nodes.includes(f.layout.current));
+ f.surface.current.dataset.tearOffFootprint='held';
+ f.render('tasks',true,360,{pullReserve:112});
+ observer.callback();
+ assert.equal(f.visual.current.style.height,'300px');
+ assert.equal(f.animations.length,0);
+ delete f.surface.current.dataset.tearOffFootprint;
+ f.render('tasks',true,360,{pullReserve:0});
+ assert.equal(f.visual.current.style.height,'360px');
+ assert.equal(f.animations.length,1);
+ f.dispose();
+});
+
 test('the grip and notices follow the same opening rebound and stay on screen',()=>{
  const f=fixture();
  f.render('tasks',true,28,{open:false});

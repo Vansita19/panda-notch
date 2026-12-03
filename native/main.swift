@@ -19,8 +19,10 @@ final class PandaWorkspace: NSWindow {
 
 private struct TearOffDrag {
     let panelFrame: NSRect
-    let paintedFrame: NSRect
+    let restingFrame: NSRect
     let grab: NSPoint
+    var waitingForSpring: Bool
+    var releasedFrame: NSRect?
 
     func move(_ frame: NSRect, to pointer: NSPoint) -> NSRect {
         frame.offsetBy(dx: pointer.x - grab.x, dy: pointer.y - grab.y)
@@ -38,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var workspace: NSWindow?
     private var tearOff: TearOffDrag?
     private var tearOffGlobalMonitor: Any?
+    private var tearOffFinishFallback: DispatchWorkItem?
     private var lastPanelPointer: NSPoint?
     private var workspaceFrame: NSRect?
     private var workspaceWindowedFrame: NSRect?
@@ -98,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let screen=selectedScreen
         let width:CGFloat
         if let l=screen.auxiliaryTopLeftArea,let r=screen.auxiliaryTopRightArea { width=max(0,r.minX-l.maxX) } else { width=180 }
-        var c:[String:Any] = ["safeTop":screen.safeAreaInsets.top,"notchWidth":width,"availableHeight":screen.frame.height-30,"launchAtLogin":SMAppService.mainApp.status == .enabled,"workspaceSupported":true,"tearOffSupported":true]
+        var c:[String:Any] = ["safeTop":screen.safeAreaInsets.top,"notchWidth":width,"availableHeight":screen.frame.height-30,"launchAtLogin":SMAppService.mainApp.status == .enabled,"workspaceSupported":true,"tearOffSupported":true,"tearOffSettleSupported":true]
         if let w=diskWarning { c["storageWarning"]=w }
         if let w=shortcutError { c["shortcutError"]=w }
         return c
@@ -231,17 +234,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             let rect = NSRect(x: web.bounds.minX + left, y: originY, width: w, height: h)
             return panel.convertToScreen(web.convert(rect, to: nil))
         }
-        let drag = TearOffDrag(panelFrame: panel.frame, paintedFrame: screenRect(x, y, width, height),
-                               grab: screenRect(pointerX, pointerY, 0, 0).origin)
+        let paintedFrame = screenRect(x, y, width, height)
+        var restingFrame = paintedFrame
+        var waitingForSpring = false
+        if let restHeight = body["restHeight"] as? Double, restHeight.isFinite, restHeight > 0, restHeight <= height {
+            // AppKit's minY is the lower edge. Keep the grip fixed as the
+            // top of the stretched surface springs down to its resting height.
+            restingFrame.size.height = restHeight
+            waitingForSpring = true
+        }
+        let drag = TearOffDrag(panelFrame: panel.frame, restingFrame: restingFrame,
+                               grab: screenRect(pointerX, pointerY, 0, 0).origin, waitingForSpring: waitingForSpring)
         tearOff = drag
         let point = lastPanelPointer ?? drag.grab
+        // The threshold and mouse-up can arrive together. In that case the
+        // live panel still paints its release, already parked at the drop.
+        if waitingForSpring || pinMouseDown != nil { send("tearOffTracking", true) }
         if pinMouseDown == nil {
-            // AppKit can receive mouse-up while WebKit's threshold message
-            // is still in flight. Place at that release, without starting a drag.
             updateTearOff(at: point, ended: true)
             return
         }
-        send("tearOffTracking", true)
         tearOffGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
             guard let self else { return }
             self.updateTearOff(at: self.screenPoint(for: event), ended: event.type == .leftMouseUp)
@@ -250,21 +262,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     private func updateTearOff(at point: NSPoint, ended: Bool) {
-        guard let drag = tearOff else { return }
+        guard let drag = tearOff, drag.releasedFrame == nil else { return }
         lastPanelPointer = point
-        // Carry the same live, stretched pixels under the mouse. The WebKit
-        // view stays in its original window throughout the held gesture.
+        // Translation follows the pointer even while the live view relaxes.
         panel.setFrameOrigin(drag.move(drag.panelFrame, to: point).origin)
-        if ended {
-            let dropFrame = drag.move(drag.paintedFrame, to: point)
-            stopTearOff()
-            presentWorkspace(at: dropFrame)
-            // The now-hidden rail is ready at its original display edge for docking.
-            panel.setFrame(drag.panelFrame, display: false)
+        guard ended else { return }
+        tearOff?.releasedFrame = drag.move(drag.restingFrame, to: point)
+        if drag.waitingForSpring {
+            // Bound the wait if WebKit is suspended between release and its
+            // final frame. Subsequent pointer moves cannot displace the drop.
+            let fallback = DispatchWorkItem { [weak self] in self?.finishTearOff() }
+            tearOffFinishFallback = fallback
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: fallback)
+        } else {
+            finishTearOff()
         }
     }
 
+    private func markTearOffSettled() {
+        tearOff?.waitingForSpring = false
+        if tearOff?.releasedFrame != nil { finishTearOff() }
+    }
+
+    private func finishTearOff() {
+        guard let drag = tearOff, let dropFrame = drag.releasedFrame else { return }
+        stopTearOff()
+        presentWorkspace(at: dropFrame)
+        // The now-hidden rail is ready at its original display edge for docking.
+        panel.setFrame(drag.panelFrame, display: false)
+    }
+
     private func stopTearOff() {
+        tearOffFinishFallback?.cancel()
+        tearOffFinishFallback = nil
         tearOff = nil
         pinMouseDown = nil
         pendingPinURL = nil
@@ -498,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "captureText":captureText()
         case "openWorkspace":openWorkspace()
         case "tearOffWorkspace":tearOffWorkspace(body)
+        case "tearOffSettled":markTearOffSettled()
         case "dockWorkspace":dockWorkspace(expand: true)
         case "calendarConnect":calendarReader.connect()
         case "calendarRefresh":calendarReader.refresh()

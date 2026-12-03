@@ -19,12 +19,13 @@ export function panelPullTransform(height, travel, reducedMotion = false) {
   return `matrix3d(1,0,0,0,0,${stretchY},0,${perspectiveY},0,0,1,0,0,0,0,1)`;
 }
 
-export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTearOff, reducedMotion}) {
+export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTearOff, onTearOffSettled, reducedMotion}) {
   const view = button.ownerDocument.defaultView;
   let pointer = null;
   let frame = 0;
   let handoffTimer = null;
   let transferring = false;
+  let tracking = false;
   let travel = 0;
   let active = false;
 
@@ -39,9 +40,8 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTea
     frame = 0;
   }
 
-  function render(value, ready = false) {
-    travel = value;
-    paint(value, ready);
+  function render(value, ready = false, detached = false) {
+    travel = paint(value, ready, detached) ?? value;
   }
 
   function reset() {
@@ -50,22 +50,33 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTea
     setActive(false);
   }
 
-  function rebound() {
+  function rebound(detached = false) {
     stopFrame();
-    if (travel < 0.5 || reducedMotion()) {
-      reset();
+    const from = travel;
+    const finish = () => {
+      render(0, false, detached);
+      if (detached) onTearOffSettled();
+      else setActive(false);
+    };
+    if (Math.abs(from) < 0.5 || reducedMotion()) {
+      finish();
       return;
     }
+    if (detached) render(from, false, true);
     const start = view.performance.now();
-    const from = travel;
+    const damping = detached ? 22 : 15;
+    const frequency = detached ? 24 : 17;
+    const duration = detached ? 0.28 : 0.38;
     function tick(now) {
       const t = (now - start) / 1000;
-      // A damped return, including one small rebound into the panel.
-      if (t >= 0.38) {
-        reset();
+      if (t >= duration) {
+        frame = 0;
+        finish();
         return;
       }
-      render(from * Math.exp(-15 * t) * (Math.cos(17 * t) + 15 / 17 * Math.sin(17 * t)));
+      const phase = frequency * t;
+      const remaining = from * Math.exp(-damping * t) * (Math.cos(phase) + damping / frequency * Math.sin(phase));
+      render(remaining, false, detached);
       frame = view.requestAnimationFrame(tick);
     }
     frame = view.requestAnimationFrame(tick);
@@ -126,8 +137,7 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTea
   function handoff(action) {
     if (transferring) return;
     transferring = true;
-    // Recover if the host does not receive the request. Once native tracking
-    // begins, the original stretched surface stays live until the drop.
+    // A missed native request must not leave the grip disabled.
     handoffTimer = view.setTimeout(cancelHandoff, 400);
     action();
   }
@@ -141,7 +151,15 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTea
     if (!transferring) return;
     clearHandoffTimer();
     transferring = false;
+    tracking = false;
     rebound();
+  }
+
+  function beginNativeTracking() {
+    if (!transferring || tracking) return;
+    clearHandoffTimer();
+    tracking = true;
+    if (onTearOffSettled) rebound(true);
   }
 
   function tearOff(event, result) {
@@ -190,13 +208,13 @@ export function bindPullToDetach(button, {paint, onActiveChange, onDetach, onTea
     pointercancel: cancel, lostpointercapture: cancel, click};
   for (const [name, handler] of Object.entries(listeners)) button.addEventListener(name, handler);
   view.addEventListener('blur', cancel);
-  view.addEventListener('panda-tear-off-tracking', clearHandoffTimer);
+  view.addEventListener('panda-tear-off-tracking', beginNativeTracking);
   view.addEventListener('panda-tear-off-cancelled', cancelHandoff);
   view.addEventListener('keydown', keyboard, true);
   return () => {
     for (const [name, handler] of Object.entries(listeners)) button.removeEventListener(name, handler);
     view.removeEventListener('blur', cancel);
-    view.removeEventListener('panda-tear-off-tracking', clearHandoffTimer);
+    view.removeEventListener('panda-tear-off-tracking', beginNativeTracking);
     view.removeEventListener('panda-tear-off-cancelled', cancelHandoff);
     view.removeEventListener('keydown', keyboard, true);
     clearHandoffTimer();

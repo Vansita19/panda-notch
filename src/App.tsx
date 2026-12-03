@@ -166,13 +166,13 @@ export default function App(){
     previous.set(message,bounds);
     host(message,{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height});
    }
-   if(frame.hasAttribute('data-moving'))request=requestAnimationFrame(report);
+   if(frame.hasAttribute('data-moving')&&frame.dataset.tearOffFootprint!=='held')request=requestAnimationFrame(report);
   };
   const resize=new ResizeObserver(report);
   resize.observe(document.documentElement);
   for(const {button} of controls)if(button)resize.observe(button);
   const motion=new MutationObserver(report);
-  motion.observe(frame,{attributes:true,attributeFilter:['data-moving']});
+  motion.observe(frame,{attributes:true,attributeFilter:['data-moving','data-tear-off-footprint']});
   report();
   return()=>{motion.disconnect();resize.disconnect();cancelAnimationFrame(request);};
  },[]);
@@ -337,6 +337,7 @@ export default function App(){
  {canPullToWindow&&<div className="notch-pull-anchor" inert={closing}>
   <PullToDetach onDetach={openWorkspace}
    onTearOff={config.tearOffSupported===true?geometry=>host('tearOffWorkspace',geometry):undefined}
+   onTearOffSettled={config.tearOffSettleSupported===true?()=>host('tearOffSettled'):undefined}
    onActiveChange={setPullActive} reducedMotion={s.settings.reducedMotion}/>
  </div>}
  <div className="notch-feedback-stack"><AnimatePresence>{calendarAlert&&<motion.div className="calendar-notice-layer" key={`calendar-${calendarAlert.id}`} initial={{opacity:0,transform:'translateY(6px) scale(.98)'}} animate={{opacity:1,transform:'translateY(0px) scale(1)'}} exit={{opacity:0,transform:'translateY(4px)'}} transition={{duration:.18,ease:[.23,1,.32,1]}}><CalendarNotice alert={calendarAlert} now={now} onDismiss={()=>dispatch({type:'dismissAlert',id:calendarAlert.id})} onSnooze={()=>dispatch({type:'snoozeAlert',id:calendarAlert.id})}/></motion.div>}{toast&&open&&<motion.div className="toast" key={toast.text} role="status" initial={{opacity:0,y:6,scale:.98}} animate={{opacity:1,y:0,scale:1}} exit={{opacity:0,y:4}} transition={{duration:.18}}><span className={`toast-symbol ${toast.text.includes('removed')?'neutral':''}`} aria-hidden="true">{toast.text.includes('removed')?<Trash2 size={12}/>:<Check size={13}/>}</span><span className="toast-message">{toast.text}</span>{toast.undo&&<Button variant="secondary" size="sm" onClick={()=>{setToast(null);toast.undo();}}>Undo</Button>}</motion.div>}</AnimatePresence></div></div></div></div></MotionConfig>;

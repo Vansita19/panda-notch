@@ -84,6 +84,9 @@ export function useNotchMotion(surface:RefObject<HTMLDivElement|null>,visual:Ref
  useLayoutEffect(()=>{
   const node=layout.current;if(suspended||!node)return;
   const update=()=>{
+   // AppKit has captured the visible footprint. A content or notice resize
+   // can be measured again if the grip returns to the notch.
+   if(surface.current?.dataset.tearOffFootprint==='held')return;
    const state=latest.current,safe=parseFloat(getComputedStyle(node).getPropertyValue('--safe-top'))||28;
    const previousOverlay=overlayHeight.current;
    overlayHeight.current=Math.ceil(overlay?.current?.offsetHeight||0);
@@ -112,7 +115,9 @@ export function useNotchMotion(surface:RefObject<HTMLDivElement|null>,visual:Ref
  const priorReserve=useRef({pullReserve,sideReserve});
  useLayoutEffect(()=>{
   if(priorReserve.current.pullReserve===pullReserve&&priorReserve.current.sideReserve===sideReserve)return;
+  const releasedPull=priorReserve.current.pullReserve>pullReserve;
   priorReserve.current={pullReserve,sideReserve};
+  if(releasedPull)recompute.current?.();
   controller.current?.refreshSize();
  },[pullReserve,sideReserve]);
  useLayoutEffect(()=>{
