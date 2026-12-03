@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {bindPullToDetach, panelPullTransform} from '../src/pull-to-detach.mjs';
+
+test('the whole panel follows the pull with a fixed top edge and the grip on its rounded bottom', () => {
+  for (const height of [180, 430, 720]) {
+    const travel = 59;
+    const transform = panelPullTransform(height, travel);
+    const m = transform.slice('matrix3d('.length, -1).split(',').map(Number);
+    // CSS transforms use column-major matrices and divide by homogeneous w.
+    const project = (x,y) => ({x: x*m[0]/(1+y*m[7]), y: y*m[5]/(1+y*m[7])});
+    const top = project(200,0);
+    const middle = project(200,height/2);
+    const bottom = project(200,height);
+    assert.deepEqual(top, {x:200,y:0});
+    assert.ok(middle.y > height/2 && middle.y < height/2 + travel);
+    assert.ok(top.x > middle.x && middle.x > bottom.x && bottom.x >= 195 - 1e-8);
+    assert.ok(Math.abs(bottom.y-height-travel) < 1e-8);
+  }
+  assert.equal(panelPullTransform(430,0), '');
+  assert.equal(panelPullTransform(0,60), '');
+});
+
+function fixture(reduced = false) {
+  const button = new EventTarget();
+  const view = new EventTarget();
+  const frames = new Map();
+  const timers = new Map();
+  const active = [];
+  let clock = 0, nextFrame = 0, travel = 0, ready = false, opened = 0, capture = null;
+  view.performance = {now: () => clock};
+  view.screen = {height: 900};
+  view.requestAnimationFrame = callback => { frames.set(++nextFrame, callback); return nextFrame; };
+  view.cancelAnimationFrame = id => frames.delete(id);
+  view.setTimeout = (callback, delay) => {
+    timers.set(++nextFrame, {callback, at: clock + delay});
+    return nextFrame;
+  };
+  view.clearTimeout = id => timers.delete(id);
+  button.ownerDocument = {defaultView: view};
+  button.setPointerCapture = id => { capture = id; };
+  button.hasPointerCapture = id => id === capture;
+  button.releasePointerCapture = () => { capture = null; };
+  const dispose = bindPullToDetach(button, {
+    reducedMotion: () => reduced,
+    paint: (value, armed) => { travel = value; ready = armed; },
+    onActiveChange: value => active.push(value),
+    onDetach: () => { opened++; },
+  });
+  function send(type, y, extra = {}) {
+    const event = Object.assign(new Event(type, {cancelable: true}), {
+      screenX: 100, screenY: y, clientY: y, pointerId: 1, isPrimary: true, button: 0, ...extra,
+    });
+    (type === 'keydown' || type === 'blur' ? view : button).dispatchEvent(event);
+    return event;
+  }
+  function advance(ms) {
+    clock += ms;
+    for (const [id, {at, callback}] of [...timers]) {
+      if (at <= clock) {
+        timers.delete(id);
+        callback();
+      }
+    }
+    for (const [id, callback] of [...frames]) {
+      frames.delete(id);
+      callback(clock);
+    }
+  }
+  return {active, send, advance, dispose, snapshot: () => ({travel,ready,opened,capture})};
+}
+
+test('the pull tracks the pointer, gains resistance, and detaches exactly once on release', () => {
+  const f = fixture();
+  f.send('pointerdown', 300);
+  f.send('pointermove', 340);
+  f.advance(16);
+  assert.equal(f.snapshot().travel, 40);
+  f.send('pointermove', 400);
+  f.advance(16);
+  assert.ok(f.snapshot().travel > 48 && f.snapshot().travel < 96);
+  assert.equal(f.snapshot().ready, true);
+  assert.equal(f.snapshot().opened, 0);
+  f.send('pointerup', 400);
+  f.send('lostpointercapture', 400);
+  f.send('click', 400, {detail: 1});
+  f.send('click', 0, {detail: 0});
+  assert.ok(f.snapshot().travel > 0);
+  assert.deepEqual(f.active, [true]);
+  f.dispose();
+  assert.deepEqual(f.snapshot(), {opened:1,travel:0,ready:false,capture:null});
+  assert.deepEqual(f.active, [true,false]);
+});
+
+test('pulling past the threshold and back can rebound and be grabbed again', () => {
+  const f = fixture();
+  f.send('pointerdown', 300);
+  f.send('pointermove', 400);
+  f.advance(16);
+  f.send('pointerup', 345);
+  f.advance(32);
+  assert.ok(f.snapshot().travel > 0 && f.snapshot().travel < 45);
+  f.send('pointerdown', 330);
+  f.send('pointermove', 350);
+  f.advance(16);
+  assert.ok(f.snapshot().travel >= 20);
+  f.send('pointercancel', 350);
+  f.advance(400);
+  assert.deepEqual(f.snapshot(), {opened:0,travel:0,ready:false,capture:null});
+  assert.deepEqual(f.active, [true,false]);
+});
+
+test('cancellation, lost capture, Escape and blur never open the workspace', () => {
+  for (const type of ['pointercancel','lostpointercapture','keydown','blur']) {
+    const f = fixture(true);
+    f.send('pointerdown', 300);
+    f.send('pointermove', 405);
+    f.advance(16);
+    const event = f.send(type, 405, {key: 'Escape'});
+    if (type === 'keydown') assert.equal(event.defaultPrevented, true);
+    f.send('pointerup', 405);
+    f.send('click', 405, {detail: 1});
+    assert.deepEqual(f.snapshot(), {opened:0,travel:0,ready:false,capture:null});
+    assert.deepEqual(f.active, [true,false]);
+  }
+});
+
+test('a short pull works at the bottom of a full-height panel, and horizontal drags do not detach', () => {
+  const f = fixture(true);
+  f.send('pointerdown', 868);
+  f.send('pointerup', 892);
+  assert.equal(f.snapshot().opened, 1);
+  f.advance(400);
+  assert.equal(f.snapshot().travel, 0, 'return to rest when the host does not detach');
+  f.send('pointerdown', 300);
+  f.send('pointerup', 375, {screenX: 220});
+  assert.equal(f.snapshot().opened, 1);
+});
+
+test('keyboard activation works and removing a grip cancels the active gesture', () => {
+  const f = fixture();
+  f.send('click', 0, {detail: 0});
+  f.advance(400);
+  f.send('pointerdown', 300);
+  f.send('pointermove', 390);
+  f.dispose();
+  f.advance(400);
+  f.send('pointerup', 390);
+  assert.deepEqual(f.snapshot(), {opened:1,travel:0,ready:false,capture:null});
+  assert.deepEqual(f.active, [true,false]);
+});

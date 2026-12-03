@@ -96,3 +96,30 @@
 .app-shell.is-workspace .task-checklist{width:100%}
 .app-shell.is-workspace .task-workspace[data-active=true]{height:auto;flex:1 1 auto}
 .app-shell.is-workspace .toast-position{top:auto;bottom:12px}
+
+/* The overlay follows the painted edge, even while the native window is larger. */
+.notch-pull-anchor {
+  position: absolute;
+  inset: -8px 0 auto;
+  height: 0;
+  pointer-events: none;
+}
+.notch-feedback-stack {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: 100%;
+  transform: translateY(var(--pull-offset, 0px));
+}
+.app-shell[data-pull-enabled]:not(.is-menu-home) .open-content {
+  padding-bottom: 22px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced="true"]) .app-shell.is-workspace .open-content {
+    animation: workspace-arrive 180ms cubic-bezier(.22, 1, .36, 1);
+  }
+}
+@keyframes workspace-arrive {
+  from { opacity: .78; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}

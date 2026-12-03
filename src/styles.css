@@ -385,7 +385,7 @@ body{position:fixed;inset:0}
 [data-reduced=true] .task-workspace .task-meta,[data-reduced=true] .task-workspace .row-actions,[data-reduced=true] .task-workspace .task-scheduled-time,[data-input-modality=keyboard] .task-workspace .task-meta,[data-input-modality=keyboard] .task-workspace .row-actions{transition:none}
 /* Feedback sits beneath the painted notch, outside its animated clipping canvas. */
 .toast-position{position:absolute;left:0;right:0;top:0;z-index:50;display:grid;justify-items:center;row-gap:8px;pointer-events:none}
-.toast-position>.toast{position:relative;inset:auto;width:max-content;max-width:min(372px,calc(100% - 28px));min-height:40px;margin:0;pointer-events:auto}
+.notch-feedback-stack>.toast{position:relative;inset:auto;width:max-content;max-width:min(372px,calc(100% - 28px));min-height:40px;margin:0;pointer-events:auto}
 .calendar-notice-layer{width:max-content;max-width:100%;min-width:0}
 .toast-position .toast-message{flex:0 1 auto;min-width:0;overflow-wrap:break-word}
 

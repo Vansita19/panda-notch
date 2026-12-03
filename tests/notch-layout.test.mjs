@@ -24,7 +24,7 @@ function fixture(){
  globalThis.getComputedStyle=node=>({clipPath:node.style.clipPath,getPropertyValue:name=>name==='--safe-top'?'28px':surface.current.style.getPropertyValue(name)});
  globalThis.matchMedia=()=>({matches:false});
  globalThis.ResizeObserver=class{constructor(callback){this.callback=callback;this.nodes=[];observers.push(this);}observe(node){this.nodes.push(node);}disconnect(){this.disconnected=true;}};
- const render=(view,navigation,height,{reduced=false,open=true,closing=false,toastHeight=0,width=400,measureHeight,availableHeight}={})=>{surface.current.offsetWidth=width;naturalHeight=height;overlay.current.offsetHeight=toastHeight;cursor=0;useNotchMotion(surface,visual,layout,open,closing,reduced,()=>{},{width,view,navigation,toast:toastHeight>0,measureHeight,availableHeight},overlay);while(pending.length)pending.shift()();};
+ const render=(view,navigation,height,{reduced=false,open=true,closing=false,toastHeight=0,width=400,measureHeight,availableHeight,pullReserve,pullClearance,sideReserve}={})=>{surface.current.offsetWidth=width;naturalHeight=height;overlay.current.offsetHeight=toastHeight;cursor=0;useNotchMotion(surface,visual,layout,open,closing,reduced,()=>{},{width,view,navigation,toast:toastHeight>0,measureHeight,availableHeight,pullReserve,pullClearance,sideReserve},overlay);while(pending.length)pending.shift()();};
  const dispose=()=>{for(const hook of hooks)hook?.cleanup?.();};
  return {surface,layout,visual,sizes,observers,animations,overlay,overlayAnimations,render,dispose};
 }
@@ -140,4 +140,66 @@ test('a frozen Compact measurement still respects the current notice reserve',()
  f.animations.at(-1)?.onfinish();
  assert.equal(f.overlay.current.style.transform,'translateY(788px)','removing the reserve restores the frozen compact target, not the retained layout height');
  assert.equal(f.sizes.at(-1).height,796);f.dispose();
+});
+
+test('a tall panel leaves physical room for pulling under notices without resizing its contents mid-gesture',()=>{
+ const f=fixture(),config={availableHeight:800,pullClearance:70,toastHeight:40};
+ f.render('tasks',true,800,config);
+ const panelHeight=f.layout.current.offsetHeight, resting=f.sizes.at(-1).height;
+ assert.equal(panelHeight,681);
+ f.render('tasks',true,800,{...config,pullReserve:112});
+ assert.equal(f.layout.current.offsetHeight,panelHeight);
+ assert.equal(f.sizes.at(-1).height,815);
+ assert.equal(f.animations.length,0,'reserving hit-test space does not start a panel transition');
+ f.render('tasks',true,800,{...config,pullReserve:0});
+ assert.equal(f.sizes.at(-1).height,resting);
+ f.dispose();
+});
+
+test('the grip and notices follow the same opening rebound and stay on screen',()=>{
+ const f=fixture();
+ f.render('tasks',true,28,{open:false});
+ f.render('tasks',true,400,{availableHeight:405});
+ const shell=f.animations.at(-1),anchor=f.overlayAnimations.at(-1);
+ assert.equal(anchor.frames.length,shell.frames.length);
+ const painted=f.visual.current.style.height;
+ for(let i=0;i<shell.frames.length;i++){
+  const offset=parseFloat(shell.frames[i].clipPath.split(' ')[2]);
+  const height=parseFloat(painted)-offset;
+  assert.ok(height<=405);
+  assert.equal(anchor.frames[i].transform,`translateY(${height+8}px)`);
+  assert.equal(anchor.frames[i].offset,shell.frames[i].offset);
+ }
+ f.dispose();
+});
+
+test('contextual side notches reserve host width and leave the central layout and reveal alone',()=>{
+ const f=fixture();
+ f.render('today',true,200);
+ const clip=f.visual.current.style.clipPath;
+ f.render('today',true,200,{sideReserve:184});
+ assert.equal(f.sizes.at(-1).width,400+28+184);
+ assert.equal(f.sizes.at(-1).height,216);
+ assert.equal(f.layout.current.style.width,'400px');
+ assert.equal(f.visual.current.style.clipPath,clip);
+ f.render('today',true,200,{sideReserve:0});
+ assert.equal(f.sizes.at(-1).width,428);
+ assert.equal(f.animations.length,0);
+ f.render('today',false,28,{open:false,sideReserve:184,reduced:true});
+ assert.equal(f.sizes.at(-1).width,428,'the resting rail never reserves space for open-panel accessories');
+ f.dispose();
+});
+
+test('closing keeps the side notches inside the host until the shell settles, including an interrupted entrance',()=>{
+ const f=fixture();
+ f.surface.current.style.setProperty('--open-panel-width','400px');
+ f.render('today',false,28,{open:false,width:252});
+ f.render('today',true,220,{width:400,sideReserve:184});
+ // A quick reversal has reached only 320 of the 400 pixels of open-panel width.
+ f.visual.current.style.clipPath='inset(0px 40px 120px 40px round 0px 0px 16px 16px)';
+ f.render('today',true,220,{width:252,open:false,closing:true,sideReserve:184});
+ assert.equal(f.sizes.at(-1).width,400+28+184);
+ f.animations.at(-1).onfinish();
+ assert.equal(f.sizes.at(-1).width,252+28);
+ f.dispose();
 });

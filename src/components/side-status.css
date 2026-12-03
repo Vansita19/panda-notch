@@ -1,0 +1,89 @@
+.notch-side-status {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  z-index: 22;
+  pointer-events: none;
+}
+
+.notch-side-pod {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--side-status-width);
+  height: clamp(24px, var(--safe-top, 28px), 32px);
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 10px 10px;
+  background: var(--notch-background);
+  color: var(--panda-text-primary);
+  pointer-events: auto;
+}
+
+/* Each small notch turns into the screen edge at both shoulders. The gap
+   leaves a short flat section between its 8px curve and the main 14px curve. */
+.notch-side-pod::before,
+.notch-side-pod::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 8px;
+  height: 8px;
+  pointer-events: none;
+}
+.notch-side-pod::before {
+  right: 100%;
+  background: radial-gradient(circle at 0 100%, transparent 7.5px, var(--notch-background) 8px);
+}
+.notch-side-pod::after {
+  left: 100%;
+  background: radial-gradient(circle at 100% 100%, transparent 7.5px, var(--notch-background) 8px);
+}
+.notch-side-tasks { right: calc(100% + var(--side-status-gap)); }
+.notch-side-timer {
+  left: calc(100% + var(--side-status-gap));
+  gap: 4px;
+  font: 550 10.5px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.notch-side-pod svg { flex: none; pointer-events: none; color: var(--panda-text-muted); }
+.notch-side-tasks svg { position: absolute; inset-inline-start: 7px; }
+.notch-side-tasks .closed-task-count {
+  width: 100%;
+  height: 100%;
+  padding-inline: 2px;
+  border-radius: inherit;
+  font-size: 10.5px;
+}
+.notch-side-tasks[data-icon="true"] .closed-task-count { padding-inline-start: 19px; }
+.notch-side-pod:focus-visible,
+.notch-side-tasks .closed-task-count:focus-visible { outline: 1px solid var(--panda-focus); outline-offset: -2px; }
+@media (hover: hover) {
+  .notch-side-timer:hover,
+  .notch-side-tasks .closed-task-count:hover { background: var(--panda-surface); }
+}
+
+.app-shell.is-closing .notch-side-status {
+  left: 50%;
+  right: auto;
+  width: var(--open-panel-width);
+  transform: translateX(-50%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced="true"]) .notch-side-pod {
+    animation: side-status-arrive 180ms ease-out 70ms backwards;
+  }
+  :root:not([data-reduced="true"]) .is-closing .notch-side-pod {
+    animation: side-status-leave 130ms ease-in forwards;
+  }
+}
+@keyframes side-status-arrive {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes side-status-leave {
+  to { opacity: 0; transform: translateY(-6px); }
+}

@@ -1,0 +1,48 @@
+.notch-pull {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.notch-pull .notch-pull-grip {
+  position: absolute;
+  left: 50%;
+  top: -19px;
+  width: 64px;
+  height: 19px;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  transform: translateX(-50%);
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.notch-pull-grip span {
+  width: 30px;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--panda-text-muted);
+  opacity: .61;
+  transition: opacity 140ms ease, transform 160ms ease;
+}
+
+.notch-pull-grip:hover span,
+.notch-pull-grip:focus-visible span,
+.notch-pull-grip:active span { opacity: 1; }
+.notch-pull-grip:active { cursor: grabbing; }
+.notch-pull-grip[data-ready] span { transform: scaleX(1.12); }
+.notch-pull-grip:focus-visible { outline: 1px solid var(--panda-focus); outline-offset: -2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .notch-pull-grip span { transition: none; }
+}
