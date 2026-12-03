@@ -22,25 +22,7 @@
   pointer-events: auto;
 }
 
-/* Each small notch turns into the screen edge at both shoulders. The gap
-   leaves a short flat section between its 8px curve and the main 14px curve. */
-.notch-side-pod::before,
-.notch-side-pod::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  width: 8px;
-  height: 8px;
-  pointer-events: none;
-}
-.notch-side-pod::before {
-  right: 100%;
-  background: radial-gradient(circle at 0 100%, transparent 7.5px, var(--notch-background) 8px);
-}
-.notch-side-pod::after {
-  left: 100%;
-  background: radial-gradient(circle at 100% 100%, transparent 7.5px, var(--notch-background) 8px);
-}
+.notch-side-pod::before, .notch-side-pod::after { content: ""; }
 .notch-side-tasks { right: calc(100% + var(--side-status-gap)); }
 .notch-side-timer {
   left: calc(100% + var(--side-status-gap));
@@ -67,23 +49,15 @@
 }
 
 .app-shell.is-closing .notch-side-status {
-  left: 50%;
-  right: auto;
-  width: var(--open-panel-width);
-  transform: translateX(-50%);
+  opacity: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduced="true"]) .notch-side-pod {
-    animation: side-status-arrive 180ms ease-out 70ms backwards;
+  :root:not([data-reduced="true"]) .notch-side-status {
+    transition: opacity 150ms ease-out;
   }
-  :root:not([data-reduced="true"]) .is-closing .notch-side-pod {
-    animation: side-status-leave 130ms ease-in forwards;
+  @starting-style {
+    :root:not([data-reduced="true"]) .notch-side-status {
+      opacity: 0;
+    }
   }
-}
-@keyframes side-status-arrive {
-  from { opacity: 0; transform: translateY(-5px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes side-status-leave {
-  to { opacity: 0; transform: translateY(-6px); }
 }

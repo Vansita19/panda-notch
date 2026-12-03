@@ -1,10 +1,11 @@
 import {useLayoutEffect,useRef,type RefObject} from 'react';
-import {createNotchMotion,notchMotion} from './notch-motion.mjs';
+import {animateNotchSides,createNotchMotion,notchMotion} from './notch-motion.mjs';
 import {host} from './bridge';
 type NotchGeometry={width:number;view:string;navigation:boolean;toast?:boolean;measureHeight?:()=>number;availableHeight?:number;suspended?:boolean;pullReserve?:number;pullClearance?:number;sideReserve?:number};
 export function useNotchMotion(surface:RefObject<HTMLDivElement|null>,visual:RefObject<HTMLDivElement|null>,layout:RefObject<HTMLDivElement|null>,open:boolean,closing:boolean,reduced:boolean,onRest:()=>void,geometry?:NotchGeometry,overlay?:RefObject<HTMLDivElement|null>){
  const overlayHeight=useRef(0),overlayAnimation=useRef<Animation|null>(null);
  const contentAnimation=useRef<Animation|null>(null);
+ const sideAnimations=useRef<Animation[]>([]);
  const previousOpen=useRef(open);
  const recompute=useRef<(()=>void)|null>(null);
  const controller=useRef<any>(null);
@@ -23,17 +24,17 @@ export function useNotchMotion(surface:RefObject<HTMLDivElement|null>,visual:Ref
    const safe=parseFloat(style.getPropertyValue('--safe-top'))||28;
    const frameHeight=height+(height>safe?16:0)+(overlayHeight.current?overlayHeight.current+8:0)+latest.current.pullReserve,available=latest.current.availableHeight;
    // Side notches occupy transparent host space. The central panel keeps its own width.
-   const podsExiting=latest.current.closing&&frame.dataset.moving==='true'&&latest.current.sideReserve>0;
-   const extraWidth=isOpen||podsExiting?latest.current.sideReserve:0;
-   // Even a reversed entrance fades the side notches at the full open-panel edge.
-   const hostWidth=podsExiting?Math.max(width,parseFloat(style.getPropertyValue('--open-panel-width'))||0):width;
-   host('resize',{width:hostWidth+28+extraWidth,height:available!==undefined&&Number.isFinite(available)&&available>0?Math.min(frameHeight,available+15):frameHeight,open:isOpen});
+   const extraWidth=isOpen||frame.dataset.moving==='true'?latest.current.sideReserve:0;
+   host('resize',{width:width+28+extraWidth,height:available!==undefined&&Number.isFinite(available)&&available>0?Math.min(frameHeight,available+15):frameHeight,open:isOpen});
   },()=>{
    if(!latest.current.open){contentAnimation.current?.cancel();contentAnimation.current=null;}
    latest.current.onRest();
-  },getComputedStyle,content,()=>performance.now(),({edges,easing,height,duration,phase,open:isOpen}:{
-   edges:{height:number;offset?:number;easing?:string}[];easing:string;height:number;duration:number;phase:string;open:boolean
+  },getComputedStyle,content,()=>performance.now(),(geometry:{
+   edges:{height:number;width:number;offset?:number;easing?:string}[];easing:string;width:number;height:number;duration:number;phase:string;open:boolean
   })=>{
+   const {edges,easing,height,duration,phase,open:isOpen}=geometry;
+   for(const animation of sideAnimations.current)animation.cancel();
+   sideAnimations.current=animateNotchSides(frame,geometry);
    // The grip and notices stay attached to the painted edge, even during its rebound.
    const node=overlay?.current;
    overlayAnimation.current?.cancel();
@@ -71,6 +72,8 @@ export function useNotchMotion(surface:RefObject<HTMLDivElement|null>,visual:Ref
    overlayAnimation.current?.cancel();
    overlayAnimation.current=null;
    frame.style.removeProperty('--screen-height');
+   for(const animation of sideAnimations.current)animation.cancel();
+   sideAnimations.current=[];
    frame.style.height='';
    delete frame.dataset.moving;
    Object.assign(canvas.style,{width:'',height:'',position:'',left:'',clipPath:''});

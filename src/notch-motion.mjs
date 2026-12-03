@@ -8,6 +8,24 @@ export function restingNotchWidth(notchWidth=180,timerRunning=false,taskCount=''
 // One interruptible clip reveal keeps text at its real layout size.
 // The native window reserves the painted extent until contraction finishes.
 export const notchMotion = {open:280,close:260,unfold:380,tab:140,ease:'cubic-bezier(.22,1,.36,1)'};
+
+// The DOM takes its final layout before paint. Offset each wing from that layout
+// by the same half-width difference that drives the shell's symmetric clip.
+export function animateNotchSides(surface,{edges,width,duration,easing}) {
+ if (!duration || edges.every(edge=>edge.width===width)) return [];
+ const sides=['.notch-side-tasks, .notch-corner-left, .rail-leading','.notch-side-timer, .notch-corner-right, .rail-menu'];
+ const animations=[];
+ for (const [index,selector] of sides.entries()) {
+  const direction=index===0?-1:1;
+  const frames=edges.map(({width:paintedWidth,offset,easing:segment})=>({
+   translate:`${direction*(paintedWidth-width)/2}px`,
+   ...(offset===undefined?{}:{offset}),...(segment?{easing:segment}:{})
+  }));
+  for (const node of surface.querySelectorAll(selector)) animations.push(node.animate(frames,{duration,easing}));
+ }
+ return animations;
+}
+
 // Each keyframe describes the painted edge as well as the anchor for anything below it.
 function edgeKeyframes(start, end, phase, maxHeight) {
  if (phase === 'opening' && end.height > start.height) {
@@ -47,13 +65,15 @@ export function createNotchMotion(surface,visual,resize,onRest,readStyle=getComp
   if(target===height&&lastOpen===open&&lastWidth===width&&lastTransitionKey===transitionKey&&(!animation||duration))return;
   // Observer refinements share the original gesture's deadline; they never add another full reveal.
   const stamp=now();
-  if(animation&&lastOpen===open&&lastWidth===width&&lastTransitionKey===transitionKey)duration=Math.min(duration,Math.max(0,deadline-stamp));
+  const refining=animation&&lastOpen===open&&lastWidth===width&&lastTransitionKey===transitionKey;
+  if(refining)duration=Math.min(duration,Math.max(0,deadline-stamp));
   deadline=stamp+duration;
   const paintedClip=readStyle(visual).clipPath;
   const token=++revision,[top,right,bottom,left]=insets(paintedClip);
   const radii=paintedClip?.match(/round\s+([^)/]+)/)?.[1].trim().split(/\s+/);
   const paintedRadius=parseFloat(radii?.[2] ?? radii?.[0]) || 14;
   const toggling=lastOpen!==null && lastOpen!==open;
+  const previousReservation=animation?hostFrame:null;
   const phase=toggling ? (open ? 'opening' : 'closing') : 'resize';
   const visible=Math.max(0,box-top-bottom),visibleWidth=Math.max(0,boxWidth-left-right);
   cancel();target=height;lastOpen=open;lastWidth=width;lastTransitionKey=transitionKey;
@@ -61,7 +81,8 @@ export function createNotchMotion(surface,visual,resize,onRest,readStyle=getComp
    {height:visible,width:visibleWidth,radius:paintedRadius},
    {height,width,radius:14},duration ? phase : 'resize',maxHeight
   );
-  const reserved=Math.max(box,...edges.map(edge=>edge.height)),reservedWidth=Math.max(boxWidth,width,visibleWidth);
+  const paintedExtent=Math.max(...edges.map(edge=>edge.height));
+  const reserved=Math.max(box,paintedExtent),reservedWidth=Math.max(boxWidth,width,visibleWidth);
   const end=clip(reserved-height,(reservedWidth-width)/2);
   const easing=edges.length>2?'linear':notchMotion.ease;
   visual.style.width=`${reservedWidth}px`;visual.style.position='relative';visual.style.left=`${(width-reservedWidth)/2}px`;
@@ -69,10 +90,13 @@ export function createNotchMotion(surface,visual,resize,onRest,readStyle=getComp
   if(layout){layout.style.width=`${width}px`;layout.style.marginInline='auto';}
   const finish=()=>{if(token!==revision)return;visual.style.clipPath=end;visual.style.height=`${reserved}px`;surface.style.height=`${reserved}px`;box=reserved;boxWidth=reservedWidth;delete surface.dataset.moving;cancel();reportSize(height,open,width);onRest();};
   const animate=!!box&&!!duration&&(Math.abs(visible-height)>=.5||Math.abs(visibleWidth-width)>=.5);
-  onGeometry({edges,easing,height,duration:animate?duration:0,phase,open});
+  onGeometry({edges,easing,width,height,duration:animate?duration:0,phase,open});
   if(!animate){finish();return;}
   box=reserved;boxWidth=reservedWidth;surface.style.height=`${reserved}px`;visual.style.height=`${reserved}px`;visual.style.clipPath=end;surface.dataset.moving='true';
-  reportSize(reserved,open,Math.max(width,visibleWidth));
+  // Retain an in-flight native frame through a reversal. A new gesture from rest
+  // reserves only its visible extent, even when the backing canvas was once taller.
+  reportSize(Math.max(previousReservation?.height??0,paintedExtent),open,
+   Math.max(previousReservation?.width??0,width,visibleWidth));
   const frames=edges.map(({height,width,radius,...timing})=>({
    clipPath:clip(reserved-height,(reservedWidth-width)/2,radius),...timing
   }));

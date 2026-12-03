@@ -15,7 +15,7 @@ const {useNotchMotion}=await import('data:text/javascript;base64,'+Buffer.from(b
 function fixture(){
  const hooks=[],pending=[],sizes=[],observers=[],animations=[];let cursor=0,naturalHeight=173;
  const style=()=>({setProperty(name,value){this[name]=value;},getPropertyValue(name){return this[name]??'';},removeProperty(name){delete this[name];}});
- const surface={current:{offsetWidth:400,style:style(),dataset:{}}};
+ const surface={current:{offsetWidth:400,style:style(),dataset:{},querySelectorAll:()=>[]}};
  const layout={current:{offsetWidth:400,get offsetHeight(){const limit=parseFloat(surface.current.style.getPropertyValue('--screen-height'));return Number.isFinite(limit)?Math.min(naturalHeight,limit):naturalHeight;},style:{},closest:()=>null}};
  const visual={current:{style:{},animate(frames,options){const animation={frames,options,cancelled:false,cancel(){this.cancelled=true;}};animations.push(animation);return animation;}}};
  const overlayAnimations=[],overlay={current:{style:{},offsetHeight:0,animate(frames,options){const animation={frames,options,cancel(){}};overlayAnimations.push(animation);return animation;}}};

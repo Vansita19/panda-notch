@@ -49,7 +49,7 @@
 /* Keep the portfolio silhouette identical in both states; only the panel unfolds. */
 .notch-surface{width:400px;border-radius:0 0 14px 14px;transition:none}
 .collapsed .notch-surface{width:400px;overflow:visible}
-.collapsed .notch-rail,.notch-rail{padding-left:18px;padding-right:18px}
+.collapsed .notch-rail,.notch-rail{padding-inline:12px}
 .notch-surface:before,.notch-surface:after{display:block}
 .open-content{padding-left:18px;padding-right:18px}
 .focus-view .start-focus{width:244px;height:34px!important;min-height:34px!important;border-radius:11px!important;background:linear-gradient(180deg,var(--panda-surface-highlight) 0%,var(--panda-surface-raised) 52%,var(--panda-surface) 100%)!important;color:var(--panda-text-primary)!important;border:1px solid #66726b66!important;box-shadow:0 1px 0 #ffffff16 inset,0 -1px 0 #0003 inset,0 3px 6px #0003!important;font-size:11px!important;font-weight:500;letter-spacing:.1px}
@@ -201,7 +201,6 @@ html[data-input-modality=keyboard] .app-shell button:focus-visible{outline:none!
 .app-shell .notch-surface{width:400px;transition:none}
 
 .notch-rail{cursor:pointer}
-.collapsed .notch-rail,.is-closing .notch-rail{padding-inline:12px}
 .rail-leading{gap:6px}
 .is-closing .open-content{width:var(--open-panel-width);align-self:center}
 .today-overview{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0}
@@ -230,9 +229,30 @@ html[data-input-modality=keyboard] .app-shell button:focus-visible{outline:none!
 /* Fixed canvas. The controller owns all geometry, with one animation clock. */
 .app-shell .notch-surface{width:400px;max-width:none;transition:none}
 .notch-surface:before,.notch-surface:after{display:none}
-.notch-corner{position:absolute;top:0;width:14px;height:14px;pointer-events:none}
-.notch-corner-left{left:-14px;background:radial-gradient(circle at 0 100%,transparent 13.5px,var(--notch-background) 14px)}
-.notch-corner-right{right:-14px;background:radial-gradient(circle at 100% 100%,transparent 13.5px,var(--notch-background) 14px)}
+/* The panel and both status pods meet the screen with one mirrored quarter-circle. */
+.notch-surface { --notch-shoulder-radius: 11px; }
+.notch-corner,
+.notch-side-pod::before,
+.notch-side-pod::after {
+  position: absolute;
+  top: 0;
+  width: var(--notch-shoulder-radius);
+  height: var(--notch-shoulder-radius);
+  pointer-events: none;
+  background: radial-gradient(
+    circle var(--notch-shoulder-radius) at var(--shoulder-origin) 100%,
+    transparent calc(100% - .5px),
+    var(--notch-background) 100%
+  );
+}
+.notch-corner-left, .notch-side-pod::before {
+  right: 100%;
+  --shoulder-origin: 0%;
+}
+.notch-corner-right, .notch-side-pod::after {
+  left: 100%;
+  --shoulder-origin: 100%;
+}
 .rail-menu{justify-self:end;width:24px;height:24px;display:flex;align-items:center}
 .notch-corner,.rail-leading,.rail-menu{transition:none}
 

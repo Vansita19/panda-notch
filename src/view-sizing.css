@@ -97,6 +97,24 @@
 .app-shell.is-workspace .task-workspace[data-active=true]{height:auto;flex:1 1 auto}
 .app-shell.is-workspace .toast-position{top:auto;bottom:12px}
 
+.resting-rail-status {
+  display: inline-flex;
+  flex: none;
+}
+.resting-rail-status[inert],
+.notch-pull-anchor[inert] {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced="true"]) :is(.resting-rail-status, .notch-pull-anchor) {
+    transition: opacity 140ms ease-out;
+  }
+  @starting-style {
+    :root:not([data-reduced="true"]) .notch-pull-anchor { opacity: 0; }
+  }
+}
+
 /* The overlay follows the painted edge, even while the native window is larger. */
 .notch-pull-anchor {
   position: absolute;

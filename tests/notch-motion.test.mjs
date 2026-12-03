@@ -87,7 +87,8 @@ test('width reversal continues from the currently painted edges and ignores stal
  const opening=f.visual.animations.at(-1);f.visual.style.clipPath='inset(0px 70px 100px 70px round 0px 0px 14px 14px)';
  m.to(300,{open:true,duration:280,width:400});const closing=f.visual.animations.at(-1);
  assert.ok(opening.cancelled);assert.match(closing.frames[0].clipPath,/inset\(0px 70px 100px 70px/);
- assert.equal(sizes.at(-1),600);opening.onfinish();assert.equal(sizes.at(-1),600);
+ assert.equal(sizes.at(-1),740,'the host stays still while the visible width reverses from 600');
+ opening.onfinish();assert.equal(sizes.at(-1),740);
  closing.onfinish();assert.equal(sizes.at(-1),400);
 });
 
@@ -113,6 +114,43 @@ test('layout refinements during one planner expansion retain its original comple
  stamp=160;f.visual.style.clipPath='inset(0px 20px 45px 20px round 0px 0px 14px 14px)';
  m.to(630,{open:true,duration:280,width:730,transitionKey:'tasks:expanded'});
  assert.equal(f.visual.animations.at(-1).options.duration,120);
+});
+
+test('shoulders, rail controls and side pods follow the painted edge through toggles, planner expansion and reversal',()=>{
+ const f=fixture(),tracked=[];
+ const nodes=new Map(['.notch-corner-left','.notch-corner-right','.rail-leading','.rail-menu','.notch-side-tasks','.notch-side-timer'].map(selector=>[selector,{
+  animate(frames,options){tracked.push({selector,frames,options});return {cancel(){}};}
+ }]));
+ f.surface.querySelectorAll=selectors=>selectors.split(',').map(s=>nodes.get(s.trim())).filter(Boolean);
+ const geometry=[];
+ const m=createNotchMotion(f.surface,f.visual,()=>{},()=>{},()=>({clipPath:f.visual.style.clipPath}),undefined,()=>0,frame=>{
+  geometry.push(frame);notch.animateNotchSides(f.surface,frame);
+ });
+ m.to(28,{open:false,duration:0,width:310});m.to(500,{open:true,duration:380,width:400});
+ function checkSides(){
+  const frame=geometry.at(-1),motions=tracked.slice(-6),clip=f.visual.animations.at(-1);
+  assert.equal(motions.length,6);
+  for(const {selector,frames,options} of motions){
+   const side=['.notch-corner-left','.rail-leading','.notch-side-tasks'].includes(selector)?-1:1;
+   assert.equal(options.duration,clip.options.duration);assert.equal(options.easing,clip.options.easing);
+   frames.forEach(({translate,easing,offset},index)=>{
+    const renderedWidth=parseFloat(f.visual.style.width)-2*parseFloat(clip.frames[index].clipPath.split(' ')[1]);
+    assert.ok(Math.abs(parseFloat(translate)-side*(renderedWidth-frame.width)/2)<.01,selector);
+    assert.equal(easing,clip.frames[index].easing);assert.equal(offset,clip.frames[index].offset);
+   });
+  }
+ }
+ checkSides();
+ f.visual.style.clipPath='inset(0px 17px 110px 17px round 0px 0px 16px 16px)';
+ m.to(550,{open:true,duration:280,width:740});checkSides();
+ f.visual.style.clipPath='inset(0px 110px 50px 110px round 0px 0px 16px 16px)';
+ m.to(28,{open:false,duration:260,width:310});checkSides();
+});
+
+test('a short view opened after a tall view reserves only the height it will paint',()=>{
+ const f=fixture();f.motion.to(700,{open:true,duration:0});f.motion.to(28,{open:false,duration:260});f.visual.animations.at(-1).onfinish();
+ f.motion.to(250,{open:true,duration:380});
+ assert.ok(f.sizes.at(-1)[0]>=250&&f.sizes.at(-1)[0]<=257);
 });
 
 test('an explicit new view starts its own transition while observer retargets do not',()=>{

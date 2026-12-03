@@ -55,7 +55,7 @@ export default function App(){
  const present=(next:Presentation)=>{presentationRef.current=next;setPresentation(next);};
  const workspaceOpen=presentation==='window'||presentation==='dropped';
  const [pullActive,setPullActive]=useState(false);
- const canPullToWindow=open&&!workspaceOpen&&native&&config.workspaceSupported===true;
+ const canPullToWindow=(open||closing)&&!workspaceOpen&&native&&config.workspaceSupported===true;
  const openWorkspace=()=>host('openWorkspace');
  const projectIdeasSession=useRef<ProjectIdeasSession>({selectedId:null,draft:null,previousSelection:null});
  useEffect(()=>host('musicEnabled',{enabled:s.settings.musicEnabled===true}),[s.settings.musicEnabled]);
@@ -146,7 +146,36 @@ export default function App(){
   if(type==='quiet')dispatch({type:'settings',patch:{quiet:!stateRef.current.settings.quiet}});
   if(type==='preview')dispatch({type:'nudge'});
  };host('ready');const interval=native?null:setInterval(()=>{const n=Date.now();setNow(n);setS((x:any)=>advance(x,n));},1000);return()=>{if(interval)clearInterval(interval);delete window.pandaNative;};},[]);
- useEffect(()=>{const buttons=[['.menu-toggle','menuBounds'],['.clipper-toggle','clipperBounds']];const report=()=>{for(const [selector,type] of buttons){const button=document.querySelector(selector);if(!button){host(type,{x:0,y:0,width:0,height:0});continue;}const {x,y,width,height}=button.getBoundingClientRect();host(type,{x,y,width,height});}};report();const observer=new ResizeObserver(report);observer.observe(document.documentElement);for(const [selector] of buttons){const button=document.querySelector(selector);if(button)observer.observe(button);}return()=>observer.disconnect();},[]);
+ useLayoutEffect(()=>{
+  const frame=surface.current;
+  if(!native||!frame)return;
+  const controls=[
+   {button:frame.querySelector('.menu-toggle'),message:'menuBounds'},
+   {button:frame.querySelector('.clipper-toggle'),message:'clipperBounds'},
+  ];
+  const previous=new Map<string,DOMRectReadOnly>();
+  let request=0;
+  // AppKit routes clicks at the top of the screen. Transforms move those targets
+  // without firing ResizeObserver, so follow the painted positions during motion.
+  const report=()=>{
+   cancelAnimationFrame(request);
+   for(const {button,message} of controls){
+    const bounds=button?.getBoundingClientRect()??new DOMRectReadOnly();
+    const last=previous.get(message);
+    if(last&&bounds.x===last.x&&bounds.y===last.y&&bounds.width===last.width&&bounds.height===last.height)continue;
+    previous.set(message,bounds);
+    host(message,{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height});
+   }
+   if(frame.hasAttribute('data-moving'))request=requestAnimationFrame(report);
+  };
+  const resize=new ResizeObserver(report);
+  resize.observe(document.documentElement);
+  for(const {button} of controls)if(button)resize.observe(button);
+  const motion=new MutationObserver(report);
+  motion.observe(frame,{attributes:true,attributeFilter:['data-moving']});
+  report();
+  return()=>{motion.disconnect();resize.disconnect();cancelAnimationFrame(request);};
+ },[]);
  useEffect(()=>{const outside=(e:PointerEvent)=>{if(openRef.current&&presentationRef.current==='notch'&&!layout.current?.contains(e.target as Node)&&!toastPosition.current?.contains(e.target as Node))close();};document.addEventListener('pointerdown',outside);return()=>document.removeEventListener('pointerdown',outside);},[]);
  useEffect(()=>{if(!closing||open)return;const timeout=setTimeout(()=>{setClosing(false);setEdit(null);},notchMotion.close+100);return()=>clearTimeout(timeout);},[closing,open]);
  useEffect(()=>{try{if(native)host('save',{state:s});else localStorage.setItem('panda-state',JSON.stringify(s));for(const [id,waiter] of taskRestoreWaiters.current){if(s.tasks.some((task:any)=>task.id===id)){clearTimeout(waiter.timer);taskRestoreWaiters.current.delete(id);waiter.resolve();}}}catch{setStorageError('Could not save. Export a backup before closing.');}},[s]);
@@ -274,11 +303,20 @@ export default function App(){
  <i className="notch-corner notch-corner-left" aria-hidden="true"/><i className="notch-corner notch-corner-right" aria-hidden="true"/><div className="notch-visual" ref={visual}><div className="notch-layout" ref={layout} onPointerDownCapture={e=>{if(openRef.current&&(e.target as HTMLElement).matches('input,textarea,select'))host('focus');}} onFocusCapture={e=>{if(e.target.matches('input,textarea,select'))host('focus');}}>
  {open&&!workspaceOpen&&<ResizeCorners layout={layout} onSave={(notchSize:any)=>{setManualHeightView(notchSize?contentView:null);dispatch({type:'settings',patch:{notchSize}});}}/>}
  <TaskCompletionCelebration key={completionPulse} active={open&&completionPulse>0} reducedMotion={s.settings.reducedMotion}/>
- <div className="notch-rail" onClick={e=>{if((e.target as HTMLElement).closest('button'))return;open?close():expand();}}><div className="rail-leading">{music&&s.settings.musicEnabled&&!open?<button className="music-buddy" aria-label={`Open Spotify: ${music.title} by ${music.artist}`} title={`${music.title} · ${music.artist}`} onClick={()=>host('openSpotify')}>{music.artwork?<img src={music.artwork} alt="Album cover"/>:<span className="music-cover-fallback">♫</span>}<span className="music-bars" data-playing={music.playing} aria-hidden="true">{[0,1,2,3,4].map(i=><i key={i} style={{'--bar-delay':`${i*-.17}s`} as React.CSSProperties}/>)}</span></button>:<button className="buddy-button" onClick={sayHi} aria-label={`Say hi to ${mascotName}`}><Panda key={petLine} name={mascotName} mini mood={celebrate?'happy':s.settings.quiet?'sleep':'idle'}/></button>}{!open&&s.timer.running&&<button className="closed-timer" onClick={()=>expand('focus')} aria-label={`Open timer, ${fmt(seconds)} remaining`}>{fmt(seconds)}</button>}</div><div className="camera-space" aria-hidden="true" style={{minWidth:config.notchWidth||180}}/><div className="rail-menu">{!open&&<ClosedTaskCount done={todayProgress.done} total={todayProgress.total} onOpen={openTodayTasks}/>}<Button variant="ghost" size="sm" className="menu-toggle" data-state={open?'open':'closed'} aria-expanded={open} onClick={e=>{e.stopPropagation();openRef.current?close():expand();}} aria-label={open?'Close menu':'Open menu'}><span className="menu-lines" data-open={open} aria-hidden="true"><span/><span/></span></Button></div></div>
+ <div className="notch-rail" onClick={e=>{if((e.target as HTMLElement).closest('button'))return;open?close():expand();}}>
+  <div className="rail-leading">{music&&s.settings.musicEnabled&&!open?<button className="music-buddy" aria-label={`Open Spotify: ${music.title} by ${music.artist}`} title={`${music.title} · ${music.artist}`} onClick={()=>host('openSpotify')}>{music.artwork?<img src={music.artwork} alt="Album cover"/>:<span className="music-cover-fallback">♫</span>}<span className="music-bars" data-playing={music.playing} aria-hidden="true">{[0,1,2,3,4].map(i=><i key={i} style={{'--bar-delay':`${i*-.17}s`} as React.CSSProperties}/>)}</span></button>:<button className="buddy-button" onClick={sayHi} aria-label={`Say hi to ${mascotName}`}><Panda key={petLine} name={mascotName} mini mood={celebrate?'happy':s.settings.quiet?'sleep':'idle'}/></button>}
+   {s.timer.running&&<span className="resting-rail-status" inert={open} aria-hidden={open||undefined}><button className="closed-timer" onClick={()=>expand('focus')} aria-label={`Open timer, ${fmt(seconds)} remaining`}>{fmt(seconds)}</button></span>}
+  </div>
+  <div className="camera-space" aria-hidden="true" style={{minWidth:config.notchWidth||180}}/>
+  <div className="rail-menu">
+   {todayProgress.total>0&&<span className="resting-rail-status" inert={open} aria-hidden={open||undefined}><ClosedTaskCount done={todayProgress.done} total={todayProgress.total} onOpen={openTodayTasks}/></span>}
+   <Button variant="ghost" size="sm" className="menu-toggle" data-state={open?'open':'closed'} aria-expanded={open} onClick={e=>{e.stopPropagation();openRef.current?close():expand();}} aria-label={open?'Close menu':'Open menu'}><span className="menu-lines" data-open={open} aria-hidden="true"><span/><span/></span></Button>
+  </div>
+ </div>
  {!open&&petLine&&!inlineAlert&&<div className="panda-speech t-panel-enter" role="status" key={petLine}>{petLine}</div>}
  {inlineAlert&&(inlineAlert.kind==='wellness'?<PandaBanner name={mascotName} alert={inlineAlert} duration={reminderDisplayMs(s)} onDone={()=>dispatch({type:'dismissAlert',id:inlineAlert.id})}/>:<div className="timer-alert" role="status"><div className="timer-alert-copy"><strong>{inlineAlert.title}</strong><span>{inlineAlert.sub}</span></div><Button variant="secondary" size="sm" onClick={()=>{dispatch({type:'dismissAlert',id:inlineAlert.id});expand('focus');}}>See timer</Button></div>)}
  {(open||closing)&&<div className="open-content" inert={closing&&!open}>
- <header className="panel-heading"><span className="panel-date"><strong>{new Date(now).getDate()}</strong><span> {new Date(now).toLocaleDateString('en-GB',{month:'long'})}, {new Date(now).toLocaleDateString('en-GB',{weekday:'long'})}</span></span>{native&&config.workspaceSupported===true&&open&&<WorkspaceAction active={workspaceOpen} onOpen={openWorkspace} onDock={()=>host('dockWorkspace')}/>}<Button variant="ghost" size="sm" className="icon-button" aria-label={tab==='settings'?`Back to ${navigationOptions.find(option=>option.value===resumeView(s))?.label||'Menu'}`:'Preferences'} onClick={()=>selectView(tab==='settings'?resumeView(stateRef.current):'settings')}>{tab==='settings'?<ArrowLeft size={14}/>:<Settings size={14}/>}</Button></header>
+ <header className="panel-heading"><span className="panel-date"><strong>{new Date(now).getDate()}</strong><span> {new Date(now).toLocaleDateString('en-GB',{month:'long'})}, {new Date(now).toLocaleDateString('en-GB',{weekday:'long'})}</span></span>{native&&config.workspaceSupported===true&&<WorkspaceAction active={workspaceOpen} onOpen={openWorkspace} onDock={()=>host('dockWorkspace')}/>}<Button variant="ghost" size="sm" className="icon-button" aria-label={tab==='settings'?`Back to ${navigationOptions.find(option=>option.value===resumeView(s))?.label||'Menu'}`:'Preferences'} onClick={()=>selectView(tab==='settings'?resumeView(stateRef.current):'settings')}>{tab==='settings'?<ArrowLeft size={14}/>:<Settings size={14}/>}</Button></header>
  {storageError&&<div className="error" role="alert">{storageError}<button onClick={exportData}>Export backup</button></div>}
  <div className="panel-body" ref={panelBody}>
  {tab!=='settings'&&(showNavigation||presentation==='window')&&<SegmentedControl variant="notch" className="panda-tabs" label="Panda views" value={tab} onValueChange={navigate} options={navigationOptions}/>}
@@ -296,7 +334,7 @@ export default function App(){
  </div>}
 
  </div></div><div className="toast-position" ref={toastPosition}>
- {canPullToWindow&&<div className="notch-pull-anchor">
+ {canPullToWindow&&<div className="notch-pull-anchor" inert={closing}>
   <PullToDetach onDetach={openWorkspace}
    onTearOff={config.tearOffSupported===true?geometry=>host('tearOffWorkspace',geometry):undefined}
    onActiveChange={setPullActive} reducedMotion={s.settings.reducedMotion}/>

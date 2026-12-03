@@ -3,11 +3,7 @@ const parts=[
  {selector:'.planner-day',calendar:true},
  {selector:'.panel-date'},
  {selector:'.panda-tabs',width:true},
- {selector:'.rail-leading'},
- {selector:'.rail-menu'},
  {selector:'.panel-heading>.icon-button'},
- {selector:'.notch-corner-left'},
- {selector:'.notch-corner-right'},
  {selector:'.planner-thread',threads:true}
 ];
 const finite=rect=>rect&&[rect.left,rect.top,rect.width,rect.height].every(Number.isFinite);
@@ -20,7 +16,7 @@ function measureCentered(node,surface){
  return {left:rect.left-anchor.left-surface.offsetWidth/2,top:rect.top-anchor.top,width:rect.width,height:rect.height};
 }
 
-/** One FLIP clock owns planner composition; the notch controller owns only its painted clip. */
+/** The planner owns its contents. The surrounding rail and shoulders follow the notch clip. */
 export function createPlannerMotion({readStyle=getComputedStyle,measure=measureCentered,animate=(node,frames,options)=>node.animate(frames,options)}={}){
  let pending=null,pendingMoving=false,settled=null,revision=0,lastExpanded=null;
  const animations=new Map(),heldOpacity=new Map();

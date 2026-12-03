@@ -41,14 +41,15 @@ function fixture(compact=400,wide=800){
  return {controller,surface,nodes,animations,layout,rect,advance,play,setViewport:value=>{viewport=value;},opacity:key=>Number(current(nodes.get(key),'opacity',nodes.get(key).style.opacity??1))};
 }
 
-test('all stable controls preserve their first painted screen position when native width expands',()=>{
- const f=fixture(),selectors=['.task-checklist','.panel-date','.panda-tabs','.rail-leading','.rail-menu','.panel-heading>.icon-button','.notch-corner-left','.notch-corner-right'];
+test('planner content keeps its painted position when width expands and leaves shell controls to the notch',()=>{
+ const f=fixture(),selectors=['.task-checklist','.panel-date','.panda-tabs','.panel-heading>.icon-button'];
  const before=new Map(selectors.map(key=>[key,f.rect(key)]));f.controller.capture(f.surface);f.layout(true);f.play(true);
  for(const key of selectors){close(f.rect(key).left,before.get(key).left);if(['.task-checklist','.panda-tabs'].includes(key))close(f.rect(key).width,before.get(key).width);}
  f.setViewport(828);for(const key of selectors)close(f.rect(key).left,before.get(key).left);
  assert.equal(f.opacity('.planner-day'),0);close(f.rect('.planner-day').left,f.nodes.get('.planner-day').base.left+28);
  f.advance(280);close(f.rect('.task-checklist').left,-382);close(f.rect('.panda-tabs').width,764);assert.equal(f.opacity('.planner-day'),1);
  assert.ok(f.animations.every(animation=>animation.frames.every(frame=>!frame.transform?.includes('scale'))));
+ assert.ok(f.animations.every(animation=>!['.rail-leading','.rail-menu','.notch-corner-left','.notch-corner-right'].includes(animation.node.key)));
 });
 test('Compact fades and slides the calendar right, then holds it hidden through layout release',()=>{
  const f=fixture();f.layout(true,{nativeWidth:828});f.controller.play(f.surface,{expanded:true,reduced:true});
