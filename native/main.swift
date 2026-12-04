@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import Carbon
+import QuartzCore
 import ServiceManagement
 import UniformTypeIdentifiers
 
@@ -29,6 +30,28 @@ private struct TearOffDrag {
     }
 }
 
+private struct WorkspaceDockDrag {
+    let id = UUID()
+    let pointer: NSPoint
+    let frame: NSRect
+
+    func projectedFrame(at point: NSPoint) -> NSRect {
+        frame.offsetBy(dx: point.x - pointer.x, dy: point.y - pointer.y)
+    }
+
+    func reachesNotch(window: NSRect, pointer: NSPoint, screen: NSRect, usableTop: CGFloat, cameraWidth: CGFloat) -> Bool {
+        let tolerance = min(124, max(76, cameraWidth / 2 + 20))
+        let pushDistance: CGFloat = frame.maxY >= usableTop - 14 ? 24 : 14
+        // AppKit stops the title bar at the menu bar. A continued upward push
+        // can still reach the notch after the window itself stops moving.
+        return max(pointer.y - self.pointer.y, window.maxY - frame.maxY) >= pushDistance
+            && window.maxY >= usableTop - 14
+            && pointer.y <= screen.maxY + 1
+            && screen.contains(NSPoint(x: pointer.x, y: min(pointer.y, screen.maxY - 1)))
+            && abs(window.midX - screen.midX) <= tolerance
+    }
+}
+
 final class ClearWebView: WKWebView {
     override var isOpaque: Bool { false }
     override var needsPanelToBecomeKey: Bool { true }
@@ -44,8 +67,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var lastPanelPointer: NSPoint?
     private var workspaceFrame: NSRect?
     private var workspaceWindowedFrame: NSRect?
+    private var workspaceLastFrame: NSRect?
+    private var workspaceNotchSize: NSSize?
+    private var openNotchSize: NSSize?
     private var pendingDockExpansion: Bool?
     private var workspaceTransitioning = false
+    private var workspaceDockDrag: WorkspaceDockDrag?
+    private var workspaceDockTimer: Timer?
+    private var workspaceDockRelease: DispatchWorkItem?
+    private var workspaceDockReleasedPointer: NSPoint?
+    private var workspaceDockArmed = false
+    private var workspaceDockAnimating = false
+    private var restoringWorkspace = false
     private var workspaceOnReady = ProcessInfo.processInfo.arguments.contains("--workspace")
     var web: ClearWebView!
     var statusItem: NSStatusItem!
@@ -97,11 +130,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
         return fm.fileExists(atPath:installed.appendingPathComponent("index.html").path) ? installed : bundled
     }()
+    private func cameraWidth(on screen: NSScreen) -> CGFloat {
+        guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return 180 }
+        return max(0, right.minX - left.maxX)
+    }
     func configuration() -> [String:Any] {
         let screen=selectedScreen
-        let width:CGFloat
-        if let l=screen.auxiliaryTopLeftArea,let r=screen.auxiliaryTopRightArea { width=max(0,r.minX-l.maxX) } else { width=180 }
-        var c:[String:Any] = ["safeTop":screen.safeAreaInsets.top,"notchWidth":width,"availableHeight":screen.frame.height-30,"launchAtLogin":SMAppService.mainApp.status == .enabled,"workspaceSupported":true,"tearOffSupported":true,"tearOffSettleSupported":true]
+        var c:[String:Any] = ["safeTop":screen.safeAreaInsets.top,"notchWidth":cameraWidth(on: screen),"availableHeight":screen.frame.height-30,"launchAtLogin":SMAppService.mainApp.status == .enabled,"workspaceSupported":true,"tearOffSupported":true,"tearOffSettleSupported":true]
         if let w=diskWarning { c["storageWarning"]=w }
         if let w=shortcutError { c["shortcutError"]=w }
         return c
@@ -161,6 +196,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 return event
             }
             guard event.window === (self.workspace ?? self.panel) else { return event }
+            if let workspace = self.workspace, event.window === workspace, event.type == .leftMouseDown {
+                self.beginWorkspaceDockDrag(workspace, event: event)
+            }
             if event.window === self.panel { self.lastPanelPointer = self.screenPoint(for: event) }
             if event.type == .leftMouseDown {self.pinMouseDown=event;self.pendingPinURL=nil}
             if event.type == .leftMouseUp {self.pinMouseDown=nil;self.pendingPinURL=nil}
@@ -201,10 +239,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         send("close")
     }
     func windowDidResignKey(_ notification: Notification) {
-        if workspace == nil, tearOff == nil, notification.object as? NSWindow === panel, expanded { send("close") }
+        if workspace == nil, tearOff == nil, !restoringWorkspace, notification.object as? NSWindow === panel, expanded { send("close") }
     }
     func applicationDidResignActive(_ notification: Notification) {
-        if workspace == nil, tearOff == nil, expanded { send("close") }
+        if workspace == nil, tearOff == nil, !restoringWorkspace, expanded { send("close") }
     }
 
     private func screenPoint(for event: NSEvent) -> NSPoint {
@@ -357,7 +395,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
 
         // Move the existing view so drafts, scroll positions and the timer stay live.
+        workspaceNotchSize = dropFrame?.size ?? openNotchSize
         workspace = window
+        workspaceLastFrame = window.frame
         expanded = false
         panel.orderOut(nil)
         panel.contentView = nil
@@ -367,6 +407,177 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         focusWindow(window)
         window.placingAtDrop = false
         window.animationBehavior = .default
+    }
+
+    private func beginWorkspaceDockDrag(_ window: NSWindow, event: NSEvent) {
+        stopWorkspaceDockDrag()
+        guard !workspaceTransitioning, !workspaceDockAnimating, !window.inLiveResize,
+              !window.styleMask.contains(.fullScreen),
+              event.clickCount == 1,
+              event.locationInWindow.y >= window.contentLayoutRect.maxY else { return }
+        // Window buttons and double-clicking the title bar retain their normal AppKit behavior.
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            if let button = window.standardWindowButton(kind),
+               button.convert(button.bounds, to: nil).insetBy(dx: -4, dy: -4).contains(event.locationInWindow) {
+                return
+            }
+        }
+        trackWorkspaceDockGesture(window, drag: WorkspaceDockDrag(pointer: screenPoint(for: event), frame: window.frame))
+    }
+
+    func windowWillMove(_ notification: Notification) {
+        guard let window = notification.object as? PandaWorkspace, window === workspace,
+              workspaceDockDrag == nil, !workspaceTransitioning, !workspaceDockAnimating,
+              !window.inLiveResize, !window.placingAtDrop,
+              !window.styleMask.contains(.fullScreen) else { return }
+        let event = NSApp.currentEvent
+        let pointerEvent = event?.type == .leftMouseDown || event?.type == .leftMouseDragged
+        guard NSEvent.pressedMouseButtons & 1 != 0 || pointerEvent else { return }
+        // The Window Server can start title-bar movement without delivering
+        // the initial click to a local monitor.
+        trackWorkspaceDockGesture(window, drag: WorkspaceDockDrag(pointer: NSEvent.mouseLocation, frame: window.frame))
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard let window = notification.object as? PandaWorkspace, window === workspace else { return }
+        let before = workspaceLastFrame
+        workspaceLastFrame = window.frame
+        guard !workspaceTransitioning, !workspaceDockAnimating, !window.inLiveResize,
+              !window.placingAtDrop, !window.styleMask.contains(.fullScreen) else { return }
+        if workspaceDockDrag == nil, let before, before.size == window.frame.size,
+           window.isKeyWindow,
+           before.maxY < selectedScreen.visibleFrame.maxY - 14,
+           window.frame.maxY - before.maxY >= 14 {
+            // The Window Server can expose only the final move notification,
+            // after the pointer has already left the title bar.
+            let point = NSPoint(x: window.frame.midX, y: window.frame.maxY)
+            let drag = WorkspaceDockDrag(pointer: point, frame: before)
+            let screen = selectedScreen
+            guard drag.reachesNotch(window: window.frame, pointer: point, screen: screen.frame,
+                                    usableTop: screen.visibleFrame.maxY, cameraWidth: cameraWidth(on: screen)) else { return }
+            if NSEvent.pressedMouseButtons & 1 != 0 {
+                // The move can arrive just before the physical button state clears.
+                trackWorkspaceDockGesture(window, drag: drag)
+            } else {
+                workspaceDockDrag = drag
+                settleWorkspaceDockGesture(window, drag: drag, at: point, finalCheck: true)
+            }
+            return
+        }
+        guard let drag = workspaceDockDrag, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        if let point = workspaceDockReleasedPointer {
+            settleWorkspaceDockGesture(window, drag: drag, at: point, finalCheck: false)
+        } else {
+            trackWorkspaceDockDrag(window)
+        }
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === workspace, !workspaceDockAnimating else { return }
+        workspaceLastFrame = window.frame
+    }
+
+    private func trackWorkspaceDockGesture(_ window: NSWindow, drag: WorkspaceDockDrag) {
+        workspaceDockDrag = drag
+        // The title-bar tracking loop can consume mouse-up. Observe the
+        // physical button in both tracking and default run-loop modes.
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self, weak window] _ in
+            guard let self, let window else { return }
+            self.trackWorkspaceDockDrag(window)
+        }
+        workspaceDockTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .eventTracking)
+    }
+
+    private func trackWorkspaceDockDrag(_ window: NSWindow) {
+        guard window === workspace, let drag = workspaceDockDrag, window.isVisible,
+              !window.inLiveResize, !sleeping, !quitting, !workspaceTransitioning else {
+            stopWorkspaceDockDrag()
+            return
+        }
+        let point = NSEvent.mouseLocation
+        if NSEvent.pressedMouseButtons & 1 == 0 {
+            workspaceDockTimer?.invalidate()
+            workspaceDockTimer = nil
+            workspaceDockReleasedPointer = point
+            let release = DispatchWorkItem { [weak self, weak window] in
+                guard let self, let window else { return }
+                self.settleWorkspaceDockGesture(window, drag: drag, at: point, finalCheck: true)
+            }
+            workspaceDockRelease = release
+            // Allow the Window Server to report its final frame at mouse-up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: release)
+            return
+        }
+        let screen = selectedScreen
+        // Frame changes can arrive only on mouse-up. Project the preview from
+        // pointer motion, but use the final AppKit frame to commit the dock.
+        let atNotch = drag.reachesNotch(window: drag.projectedFrame(at: point), pointer: point,
+                                       screen: screen.frame, usableTop: screen.visibleFrame.maxY, cameraWidth: cameraWidth(on: screen))
+        if atNotch != workspaceDockArmed {
+            workspaceDockArmed = atNotch
+            window.alphaValue = atNotch ? 0.88 : 1
+        }
+    }
+
+    private func settleWorkspaceDockGesture(_ window: NSWindow, drag: WorkspaceDockDrag, at point: NSPoint, finalCheck: Bool) {
+        guard window === workspace, workspaceDockDrag?.id == drag.id, window.isVisible,
+              !window.inLiveResize, !sleeping, !quitting, !workspaceTransitioning else { return }
+        let screen = selectedScreen
+        let atNotch = drag.reachesNotch(window: window.frame, pointer: point,
+                                       screen: screen.frame, usableTop: screen.visibleFrame.maxY, cameraWidth: cameraWidth(on: screen))
+        if atNotch || finalCheck { stopWorkspaceDockDrag() }
+        if atNotch {
+            // Leave the window tracking loop before AppKit closes its title bar.
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, window === self.workspace else { return }
+                self.mergeWorkspaceIntoNotch(window)
+            }
+        }
+    }
+
+    private func stopWorkspaceDockDrag() {
+        workspaceDockTimer?.invalidate()
+        workspaceDockTimer = nil
+        workspaceDockRelease?.cancel()
+        workspaceDockRelease = nil
+        workspaceDockReleasedPointer = nil
+        workspaceDockDrag = nil
+        if workspaceDockArmed { workspace?.alphaValue = 1 }
+        workspaceDockArmed = false
+    }
+
+    private func mergeWorkspaceIntoNotch(_ window: NSWindow) {
+        guard let window = window as? PandaWorkspace, !workspaceDockAnimating,
+              !workspaceTransitioning, !window.styleMask.contains(.fullScreen) else { return }
+        let reduceMotion = (currentState?["settings"] as? [String: Any])?["reducedMotion"] as? Bool == true
+            || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reduceMotion {
+            dockWorkspace(expand: true)
+            return
+        }
+        workspaceDockAnimating = true
+        // Restore the user's desktop-window footprint on the next pop-out.
+        workspaceWindowedFrame = window.frame
+        window.placingAtDrop = true
+        window.animationBehavior = .none
+        window.contentMinSize = NSSize(width: 1, height: 1)
+        let screen = selectedScreen.frame
+        let windowFrame = window.frame
+        let target = workspaceNotchSize ?? NSSize(width: 400, height: 240)
+        let width = min(windowFrame.width, target.width)
+        let height = min(windowFrame.height, target.height)
+        let destination = NSRect(x: screen.midX - width / 2, y: screen.maxY - height, width: width, height: height)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.21
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            window.animator().setFrame(destination, display: true)
+            window.animator().alphaValue = 0.20
+        } completionHandler: { [weak self, weak window] in
+            guard let self, let window, window === self.workspace, self.workspaceDockAnimating else { return }
+            self.dockWorkspace(expand: true)
+        }
     }
 
     private func dockWorkspace(expand: Bool) {
@@ -389,20 +600,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === workspace, !quitting else { return }
         let expand = pendingDockExpansion ?? false
+        let animateMerge = workspaceDockAnimating && expand
+        restoringWorkspace = true
         workspaceFrame = workspaceWindowedFrame ?? window.frame
         workspaceWindowedFrame = nil
+        workspaceLastFrame = nil
+        workspaceNotchSize = nil
         pendingDockExpansion = nil
         workspaceTransitioning = false
+        workspaceDockAnimating = false
+        stopWorkspaceDockDrag()
         window.contentView = nil
         panel.contentView = web
         workspace = nil
 
         menuBounds = .zero
         expanded = false
-        NSApp.setActivationPolicy(.accessory)
         send("workspace", ["active": false, "expand": expand])
-        panel.orderFrontRegardless()
-        if expand { focusPanel() }
+        // Finish the last regular window's close before switching back to an
+        // accessory app, so AppKit cannot order the restored panel out again.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard self.workspace == nil, !self.quitting else {
+                self.restoringWorkspace = false
+                return
+            }
+            NSApp.setActivationPolicy(.accessory)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                defer { self.restoringWorkspace = false }
+                guard self.workspace == nil, !self.sleeping, !self.quitting else { return }
+                if animateMerge { self.panel.alphaValue = 0.24 }
+                self.panel.orderFrontRegardless()
+                if expand { self.focusPanel() }
+                if animateMerge {
+                    NSAnimationContext.runAnimationGroup { context in
+                        context.duration = 0.12
+                        self.panel.animator().alphaValue = 1
+                    }
+                }
+            }
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -458,8 +696,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     static func json(_ x:Any)->String { guard JSONSerialization.isValidJSONObject(x) || x is NSNull,let data=try? JSONSerialization.data(withJSONObject:x,options:[.fragmentsAllowed,.sortedKeys]),let value=String(data:data,encoding:.utf8) else{return "null"};return value }
     func send(_ type:String,_ payload:Any=NSNull()) { guard web != nil else{return};let data=Self.json([type,payload]);web.evaluateJavaScript("window.pandaNative?.(...\(data))",completionHandler:nil) }
     func resize(width:Double,height:Double){guard tearOff == nil else{return};let screen=selectedScreen;let w=min(max(width,240),screen.frame.width-16),h=min(max(height,selectedScreen.safeAreaInsets.top > 0 ? selectedScreen.safeAreaInsets.top : 28),screen.frame.height-15);let rect=NSRect(x:screen.frame.midX-w/2,y:screen.frame.maxY-h,width:w,height:h);if abs(panel.frame.width-w)>0.5 || abs(panel.frame.height-h)>0.5 || abs(panel.frame.minX-rect.minX)>0.5 || abs(panel.frame.minY-rect.minY)>0.5 {panel.setFrame(rect,display:true)} }
-    @objc func screenChanged(){cancelTearOff();resize(width:panel.frame.width,height:panel.frame.height);send("config",configuration())}
-    @objc func willSleep(){cancelTearOff();send("sleep");sleeping=true;panel.orderOut(nil)}
+    @objc func screenChanged(){cancelTearOff();stopWorkspaceDockDrag();workspaceLastFrame=workspace?.frame;resize(width:panel.frame.width,height:panel.frame.height);send("config",configuration())}
+    @objc func willSleep(){cancelTearOff();stopWorkspaceDockDrag();send("sleep");sleeping=true;panel.orderOut(nil)}
     @objc func didWake(){
         sleeping=false;send("wake")
         if ready { campaignBridge.poll(force:true) }
@@ -487,6 +725,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if ready { openPanel() }
         return false
     }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     @objc func quickAdd(){if workspace == nil { panel.orderFrontRegardless() };focusPanel();send("quickAdd")}
     @objc func previewBanner(){if workspace == nil { panel.orderFrontRegardless() };send("preview")}
     @objc func toggleQuiet(){send("quiet")}
@@ -527,7 +766,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "campaignProgress":if campaignStateSaved,let progress=body["progress"] as? [String:Any]{campaignBridge.exportProgress(progress)}
         case "addPinFiles":addPinFiles()
         case "preparePinDrag":if NSEvent.pressedMouseButtons & 1 != 0,let id=body["id"] as? String{pendingPinURL=pinFile(id)}
-        case "openPin":if let id=body["id"] as? String,let p=pinRecord(id),p["kind"] as? String == "link",let text=p["url"] as? String,let url=URL(string:text),(["http","https"].contains(url.scheme?.lowercased() ?? "") || (url.isFileURL && (url.host == nil || url.host == "" || url.host == "localhost"))){NSWorkspace.shared.open(url)}
+        case "openPin":if let id=body["id"] as? String{openPin(id)}
         case "copyPin":if let id=body["id"] as? String{copyPin(id)}
         case "clipperBounds":if let x=body["x"] as? Double,let y=body["y"] as? Double,let w=body["width"] as? Double,let h=body["height"] as? Double {clipperBounds=CGRect(x:x,y:y,width:w,height:h)}
         case "menuBounds":if let x=body["x"] as? Double,let y=body["y"] as? Double,let w=body["width"] as? Double,let h=body["height"] as? Double {menuBounds=CGRect(x:x,y:y,width:w,height:h)}
@@ -551,7 +790,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "openSpotify":if let app=NSRunningApplication.runningApplications(withBundleIdentifier:"com.brave.Browser").first {app.activate(options:[])}
         case "openNotionCalendar":NSWorkspace.shared.open(URL(string:"https://calendar.notion.so")!)
         case "openCalendarApp":NSWorkspace.shared.open(URL(fileURLWithPath:"/System/Applications/Calendar.app"))
-        case "resize":if workspace == nil,tearOff == nil,let w=body["width"] as? Double,let h=body["height"] as? Double,w.isFinite,h.isFinite{expanded=body["open"] as? Bool ?? false;resize(width:w,height:h)}
+        case "resize":
+            if workspace == nil, tearOff == nil, let width = body["width"] as? Double,
+               let height = body["height"] as? Double, width.isFinite, height.isFinite {
+                expanded = body["open"] as? Bool ?? false
+                if expanded, let surfaceWidth = body["surfaceWidth"] as? Double,
+                   let surfaceHeight = body["surfaceHeight"] as? Double,
+                   surfaceWidth.isFinite, surfaceHeight.isFinite,
+                   surfaceWidth > 0, surfaceWidth <= width, surfaceHeight > 0, surfaceHeight <= height {
+                    openNotchSize = NSSize(width: surfaceWidth, height: surfaceHeight)
+                }
+                resize(width: width, height: height)
+            }
         case "focus":focusPanel()
         case "collapse":if workspace == nil,tearOff == nil { expanded=false;panel.resignKey() }
         case "save":if let state=body["state"] as? [String:Any]{save(state)}
@@ -591,12 +841,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         guard url.path.hasPrefix(root.path+"/"),(try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true else{return nil}
         return url
     }
-    func copyPin(_ id:String){
-        guard let p=pinRecord(id) else{return}
-        let paste=NSPasteboard.general
-        if p["kind"] as? String == "link",let text=p["url"] as? String,let url=URL(string:text),(["http","https"].contains(url.scheme?.lowercased() ?? "") || (url.isFileURL && (url.host == nil || url.host == "" || url.host == "localhost"))) {paste.clearContents();paste.setString(text,forType:.string);send("pinMessage","Link copied.")}
-        else if let url=pinFile(id){paste.clearContents();paste.writeObjects([url as NSURL]);send("pinMessage","File copied. Paste it where you need it.")}
-        else {send("pinMessage","This file is missing. Please pin it again.")}
+    private func pinLink(_ record: [String: Any]) -> (text: String, url: URL)? {
+        guard record["kind"] as? String == "link", let text = record["url"] as? String,
+              let url = URL(string: text) else { return nil }
+        let httpLink = ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+        let localFile = url.isFileURL && ["", "localhost"].contains(url.host ?? "")
+        return httpLink || localFile ? (text, url) : nil
+    }
+    private func openPin(_ id: String) {
+        guard let record = pinRecord(id) else { return }
+        if let link = pinLink(record) {
+            NSWorkspace.shared.open(link.url)
+        } else if let file = pinFile(id) {
+            NSWorkspace.shared.open(file)
+        } else if record["kind"] as? String == "file" {
+            send("pinMessage", "This file is missing. Please pin it again.")
+        }
+    }
+    func copyPin(_ id: String) {
+        guard let record = pinRecord(id) else { return }
+        let paste = NSPasteboard.general
+        let copied: Bool
+        if let link = pinLink(record) {
+            paste.clearContents()
+            copied = paste.setString(link.text, forType: .string)
+        } else if let file = pinFile(id) {
+            paste.clearContents()
+            copied = paste.writeObjects([file as NSURL])
+        } else {
+            send("pinMessage", "This file is missing. Please pin it again.")
+            return
+        }
+        if copied {
+            send("pinCopied", ["id": id])
+        } else {
+            send("pinMessage", "Couldn’t copy to the clipboard. Try again.")
+        }
     }
     func addPinFiles(){
         let dialog=NSOpenPanel();dialog.canChooseDirectories=false;dialog.allowsMultipleSelection=true;dialog.message="Pin a local copy of your résumé or another file. Originals stay unchanged.";dialog.prompt="Pin files"
@@ -624,7 +904,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void){guard let url=action.request.url else{decisionHandler(.cancel);return};decisionHandler(url.isFileURL&&url.standardizedFileURL.path.hasPrefix(webRoot.standardizedFileURL.path+"/") ? .allow:.cancel)}
     func webViewWebContentProcessDidTerminate(_ webView:WKWebView){cancelTearOff();ready=false;web.configuration.userContentController.removeAllUserScripts();let js="window.__PANDA_SAVED__=\(Self.json(currentState as Any? ?? NSNull()));window.__PANDA_CONFIG__=\(Self.json(configuration()));";web.configuration.userContentController.addUserScript(WKUserScript(source:js,injectionTime:.atDocumentStart,forMainFrameOnly:true));webView.reload()}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{if quitting{return .terminateNow};quitting=true;send("sleep");DispatchQueue.main.asyncAfter(deadline:.now()+0.4){sender.reply(toApplicationShouldTerminate:true)};return .terminateLater}
-    func applicationWillTerminate(_ notification:Notification){stopTearOff();ticker?.invalidate();if let outsideLocalMonitor{NSEvent.removeMonitor(outsideLocalMonitor)};if let pinDragMonitor{NSEvent.removeMonitor(pinDragMonitor)};if let hotKey{UnregisterEventHotKey(hotKey)};if let clickMonitor{NSEvent.removeMonitor(clickMonitor)}}
+    func applicationWillTerminate(_ notification:Notification){stopTearOff();stopWorkspaceDockDrag();ticker?.invalidate();if let outsideLocalMonitor{NSEvent.removeMonitor(outsideLocalMonitor)};if let pinDragMonitor{NSEvent.removeMonitor(pinDragMonitor)};if let hotKey{UnregisterEventHotKey(hotKey)};if let clickMonitor{NSEvent.removeMonitor(clickMonitor)}}
 }
 let app=NSApplication.shared
 let delegate=AppDelegate()

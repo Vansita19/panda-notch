@@ -10,8 +10,8 @@ const bundled=await build({entryPoints:['src/components/TaskPlanner.tsx'],bundle
   builder.onResolve({filter:/^\.\.\/arc\/button\/button$/},()=>({path:'button',namespace:'fixture'}));
   builder.onResolve({filter:/^\.{1,2}\/bridge$/},()=>({path:'bridge',namespace:'fixture'}));
   builder.onResolve({filter:/^\.\.\/calendar-write$/},()=>({path:'calendar-write',namespace:'fixture'}));
-  builder.onResolve({filter:/^\.\/usePlannerConnections$/},()=>({path:'connections',namespace:'fixture'}));
-  builder.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:path==='react'?'export default {Fragment:"fragment"};export const useRef=value=>globalThis.__pandaCreateHarness.ref(value);export const useState=value=>globalThis.__pandaCreateHarness.state(value);export const useEffect=(fn,deps)=>globalThis.__pandaCreateHarness.effect(fn,deps);export const useLayoutEffect=useEffect;export const useId=()=>"fixture-review";':path==='react/jsx-runtime'?'export const jsx=(type,props)=>({type,props});export const jsxs=jsx;export const Fragment="fragment";':path==='lucide-react'?'export const Maximize2=()=>null,Minimize2=()=>null,X=()=>null,Unlink=()=>null,ChevronUp=()=>null,ChevronDown=()=>null,Plus=()=>null,ArrowUpRight=()=>null;':path==='button'?'export const Button=props=>({type:"button",props});':path==='bridge'?'export let native=false;globalThis.__pandaCreateSetNative=value=>native=value;export const host=()=>{};':path==='calendar-write'?'export const writeCalendar=request=>globalThis.__pandaCreateHarness.write(request);':'export const usePlannerConnections=()=>[];export const plannerThreadAtPoint=()=>null;'}));
+  builder.onResolve({filter:/^\.\.\/arc\/checkbox\/checkbox$/},()=>({path:'checkbox',namespace:'fixture'}));
+  builder.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:path==='react'?'export default {Fragment:"fragment"};export const useRef=value=>globalThis.__pandaCreateHarness.ref(value);export const useState=value=>globalThis.__pandaCreateHarness.state(value);export const useEffect=(fn,deps)=>globalThis.__pandaCreateHarness.effect(fn,deps);export const useLayoutEffect=useEffect;export const useId=()=>"fixture-review";':path==='react/jsx-runtime'?'export const jsx=(type,props)=>({type,props});export const jsxs=jsx;export const Fragment="fragment";':path==='lucide-react'?'export const CalendarDays=()=>null,SquareCheck=()=>null,X=()=>null,Unlink=()=>null,ChevronUp=()=>null,ChevronDown=()=>null,Plus=()=>null,ArrowUpRight=()=>null;':path==='button'?'export const Button=props=>({type:"button",props});':path==='bridge'?'export let native=false;globalThis.__pandaCreateSetNative=value=>native=value;export const host=()=>{};':path==='calendar-write'?'export const writeCalendar=request=>globalThis.__pandaCreateHarness.write(request);':'export const Checkbox=props=>({type:"checkbox",props});'}));
  }
 }]});
 const {TaskPlanner}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
@@ -30,7 +30,7 @@ function fixture(t,options={}){
  }
  const state=initialState(now);state.settings.plannerStart=7;state.settings.plannerEnd=23;
  const dispatch=action=>{actions.push(action);const task=state.tasks.find(task=>task.id===action.id);if(task&&action.type==='taskPlannedTime'){if(action.time)task.plannedTime=action.time;else delete task.plannedTime;}};
- const render=()=>{do{dirty=false;cursor=0;tree=TaskPlanner({s:state,info:options.info??{calendars:[]},dispatch,active:true,layoutActive:true,onToggle(){},renderTasks(nodeForTask){for(const task of state.tasks)taskNodes.set(task.id,nodeForTask(task));return null;},notify(){},now,onDeleteCalendarTime:options.onDeleteCalendarTime,onCreateTask:async values=>{created.push(values);return {ok:true,task:{id:'new'}};}});tree.props.ref.current=rootNode;walk(tree,node=>node.props?.className?.split(' ').includes('planner-grid')).props.ref.current=gridNode;walk(tree,node=>node.props?.className==='planner-calendar-scroll').props.ref.current={getBoundingClientRect:()=>bounds,scrollTop:0};while(effects.length)effects.shift()();}while(dirty);return tree;};
+ const render=(mode='calendar')=>{do{dirty=false;cursor=0;tree=TaskPlanner({s:state,info:options.info??{calendars:[]},dispatch,mode,heading:'Today',onToggleView(){},renderTasks(showDetails){for(const task of state.tasks)taskNodes.set(task.id,showDetails);return null;},notify(){},now,onDeleteTask:async()=>({ok:true}),onDeleteCalendarTime:options.onDeleteCalendarTime,onCreateTask:async values=>{created.push(values);return {ok:true,task:{id:'new'}};}});tree.props.ref.current=rootNode;if(mode==='calendar'){walk(tree,node=>node.props?.className?.split(' ').includes('planner-grid')).props.ref.current=gridNode;walk(tree,node=>node.props?.className==='planner-calendar-scroll').props.ref.current={getBoundingClientRect:()=>bounds,scrollTop:0};}while(effects.length)effects.shift()();}while(dirty);return tree;};
  const grid=()=>walk(tree,node=>node.props?.className?.split(' ').includes('planner-grid'));
  const event=(hour,control=false)=>({button:0,pointerId:1,clientX:500,clientY:100+(hour-7)/16*440,target:{closest:()=>control?{}:null},preventDefault(){this.prevented=true;},stopPropagation(){}});
  const fire=(type,event)=>{for(const fn of listeners.get(type)??[])fn(event);};
@@ -51,20 +51,32 @@ test('reverse calendar selection and Escape keep the unconfirmed span local',t=>
  assert.equal(f.composer(),null);assert.deepEqual(f.created,[]);assert.equal(escape.stopped,true);
 });
 
-test('event controls cannot start creation and an armed task still follows its existing linking path',async t=>{
- const f=fixture(t);f.render();f.grid().props.onPointerDownCapture(f.event(9,true));f.fire('pointerup',f.event(10));f.render();assert.equal(f.composer(),null);
- const task=f.state.tasks[0],node=f.taskNodes.get(task.id),source={getBoundingClientRect:()=>({left:350,top:150,width:20,height:20})};
- node.props.onPointerDown({...f.event(8),currentTarget:source});f.render();f.grid().props.onPointerDownCapture(f.event(9));f.fire('pointerup',f.event(11));await Promise.resolve();f.render();
- assert.equal(f.composer(),null);assert.deepEqual(f.created,[]);assert.ok(f.actions.some(action=>action.type==='taskCalendarLinked'&&action.id===task.id&&action.link.start===at(9)&&action.link.end===at(11)));
+test('event controls cannot start creation, and switching views mounts only one surface',t=>{
+ const f=fixture(t);f.render();f.grid().props.onPointerDownCapture(f.event(9,true));f.fire('pointerup',f.event(10));f.render();
+ assert.equal(f.composer(),null);assert.deepEqual(f.created,[]);
+ assert.ok(f.find(node=>node.props?.['aria-label']==='Show task list'));
+ assert.equal(f.find(node=>node.props?.className==='task-checklist'),null);
+ f.render('list');
+ assert.equal(f.grid(),null);
+ assert.ok(f.find(node=>node.props?.className==='task-checklist'));
+ assert.ok(f.find(node=>node.props?.['aria-label']==='Show calendar'));
+ assert.equal(f.find(node=>node.props?.className==='thread-node'),null);
+});
+
+test('dragging in a disconnected Mac calendar creates a local task',async t=>{
+ const f=fixture(t,{native:true});f.render();f.grid().props.onPointerDownCapture(f.event(10));f.fire('pointerup',f.event(11));f.render();
+ await f.composer().props.onCreate('Plan locally');
+ assert.deepEqual(f.created,[{title:'Plan locally',start:at(10),end:at(11),calendarId:'',localTimezone:'local'}]);
+ assert.deepEqual(f.providerWrites,[]);
 });
 
 const campaignTask=()=>({id:'campaign-local',title:'Portfolio improvement',done:false,campaign:{campaign_id:'november-2026',date:'2026-11-01',slot:'portfolio'},plannedTime:{start:Date.parse('2026-11-01T06:30:00Z'),end:Date.parse('2026-11-01T08:30:00Z'),timezone:'Asia/Kolkata',color:'#b698ff'}});
 const localFixture=(t,options={})=>{const f=fixture(t,{native:true,now:Date.parse('2026-11-01T06:00:00Z'),...options});f.state.tasks.unshift(campaignTask());return f;};
 
-test('disconnected native planner displays local time and enables only the local task connection',t=>{
+test('disconnected native calendar displays and allows editing local task times',t=>{
  const f=localFixture(t);f.render();const task=f.state.tasks[0],block=f.find(node=>node.props?.['data-delete-kind']==='event'&&node.props?.['data-delete-task']===task.id);
  assert.ok(block);const button=walk(block,node=>node.type==='button');assert.match(button.props['aria-label'],/12:00.*2:00/);
- assert.equal(f.taskNodes.get(task.id).props.disabled,false);assert.equal(f.taskNodes.get(task.id).props['data-linked'],true);assert.equal(f.taskNodes.get(f.state.tasks[1].id).props.disabled,true);
+ assert.ok(walk(block,node=>node.props?.className==='planner-resize'));
  assert.equal(task.calendarLink,undefined);assert.deepEqual(f.providerWrites,[]);
 });
 
@@ -81,10 +93,14 @@ test('local task move, resize, details save and palette changes stay local while
  f.find(node=>node.type?.name==='EventDetails').props.onColor('#efab78');f.render();assert.equal(task.plannedTime.color,'#efab78');assert.equal(task.calendarLink,undefined);assert.deepEqual(f.providerWrites,[]);
 });
 
-test('explicitly reconnecting a local campaign task keeps its new span out of Calendar',async t=>{
- const f=localFixture(t,{info:{calendars:[{id:'work',writable:true}]}});f.state.calendar={mode:'connected',selectedIds:['work']};delete f.state.tasks[0].plannedTime;f.render();const task=f.state.tasks[0],node=f.taskNodes.get(task.id);
- assert.equal(node.props.disabled,false);node.props.onPointerDown({...f.event(8),currentTarget:{getBoundingClientRect:()=>({left:350,top:150,width:20,height:20})}});f.render();
- f.grid().props.onPointerDownCapture(f.event(9));f.fire('pointerup',f.event(11));await Promise.resolve();f.render();
+test('scheduling an unslotted campaign task from the checklist stays local when Calendar is connected',async t=>{
+ const f=localFixture(t,{info:{calendars:[{id:'work',writable:true}]}});
+ f.state.calendar={mode:'connected',selectedIds:['work']};
+ const task=f.state.tasks[0];delete task.plannedTime;
+ f.render('list');f.taskNodes.get(task.id)(task,{focus(){}});f.render('list');
+ const details=f.find(node=>node.type?.name==='EventDetails');
+ const result=await details.props.onSave({title:task.title,start:Date.parse('2026-11-01T03:30:00Z'),end:Date.parse('2026-11-01T05:30:00Z')});
+ assert.equal(result.ok,true);
  assert.deepEqual(task.plannedTime,{start:Date.parse('2026-11-01T03:30:00Z'),end:Date.parse('2026-11-01T05:30:00Z'),timezone:'Asia/Kolkata'});assert.equal(task.calendarLink,undefined);assert.deepEqual(f.providerWrites,[]);
 });
 

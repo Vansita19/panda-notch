@@ -1,27 +1,16 @@
-/* Both halves share the available width; Compact retains this layout until its clip settles. */
-.task-workspace{--task-action-reveal:52px;--task-list-min-height:156px;position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:0;color:var(--panda-text-primary);font-size:12px;isolation:isolate}
-.task-checklist{width:min(var(--task-column-width,364px),100%);min-width:0;align-self:start;position:relative;z-index:2}
-.task-workspace[data-active=true]{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:36px}
-.task-workspace[data-active=true]>.task-checklist{width:100%}
-.app-shell[data-planning=true] .view-scroll{overflow-y:auto;overflow-x:clip;min-height:0}
+.task-workspace{--task-action-reveal:52px;position:relative;display:flex;flex-direction:column;min-width:0;color:var(--panda-text-primary);font-size:12px;isolation:isolate}
+.task-checklist{min-width:0}
+.task-checklist .task-list{min-height:156px}
 .task-workspace .task-row{position:relative;gap:2px;overflow:visible;border-radius:8px;background:transparent;transition:background-color 120ms ease}
 .task-workspace .task-row:not(.add-todo-row):hover,.task-workspace .task-row:not(.add-todo-row):focus-within{background:var(--panda-surface-recessed);box-shadow:inset 0 0 0 1px #ffffff0a}
-.todo-heading-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:12px}
-.todo-heading-row .todo-heading{margin:0}.todo-heading-row>button{font-size:10px!important}
-.thread-node{position:absolute;right:-11px;top:50%;transform:translateY(-50%);width:22px;height:28px;display:grid;place-items:center;padding:0;touch-action:none;cursor:crosshair;border:0;background:transparent;border-radius:5px;z-index:3;opacity:0;transition:opacity 120ms ease}
-.task-row:hover .thread-node,.task-row:focus-within .thread-node,.thread-node[aria-pressed=true]{opacity:1}
-.thread-node[hidden]{display:none}.thread-node span{display:block;width:4px;height:4px;border-radius:50%;background:var(--panda-control-on)}
-.thread-node:hover span,.thread-node[aria-pressed=true] span{background:var(--panda-control-on)}
-.thread-node:disabled{opacity:.3;cursor:not-allowed}
-.planner-day{min-width:0;align-self:start;padding:0 0 10px;background:none;border:0;border-radius:0;position:relative}
-/* Retain calendar state without extending the compact scroll area. During the
-   exit animation data-active stays true until the calendar has faded out. */
-.task-workspace[data-active=false]>.planner-day{display:none}
-.task-workspace[data-active=false] .task-list{min-height:var(--task-list-min-height)}
-.planner-hours{display:flex;align-items:center;justify-content:flex-end;gap:7px;color:var(--panda-text-muted);margin:0 0 23px;min-height:24px;font-size:10px}
-.planner-hours select,.planner-calendar-choice select{min-width:0;border:0;background:var(--panda-surface-recessed);padding:4px 15px 4px 6px;border-radius:5px;font-size:10px;color:var(--panda-text-secondary)}
+.task-workspace .task-row:not(.add-todo-row){--task-action-inset:8px;padding-right:var(--task-action-inset)}
+.todo-heading-row{display:flex;flex-wrap:wrap;align-items:center;margin-bottom:12px;gap:8px}
+.todo-heading-row .todo-heading{margin:0 auto 0 0}
+.todo-heading-row .todo-mode-toggle{width:28px;min-width:28px;height:28px;min-height:28px;padding:0;flex:none}
+.planner-hours{display:flex;align-items:center;gap:5px;color:var(--panda-text-muted);font-size:10px}
+.planner-hours select{min-width:0;border:0;background:var(--panda-surface-recessed);padding:4px 8px;border-radius:5px;font-size:10px;color:var(--panda-text-secondary)}
+.planner-day{display:flex;flex-direction:column;min-width:0;min-height:0}
 .planner-grid{height:440px;position:relative;isolation:isolate;margin-right:2px;touch-action:none;outline-offset:5px}
-.planner-grid.accepting-thread{cursor:none}.planner-grid.accepting-thread *{cursor:none!important}
 .planner-hour{position:absolute;left:0;right:0;display:flex;align-items:center;gap:7px;transform:translateY(-50%);pointer-events:none}
 .planner-hour>span{width:22px;text-align:right;font-size:9px;font-weight:500;color:var(--panda-text-subtle);font-variant-numeric:tabular-nums}
 .planner-hour i{height:1px;background:#ffffff14;flex:1}
@@ -33,56 +22,25 @@
 .planner-event:hover .planner-resize,.planner-resize:focus-visible{opacity:1}
 .planner-now{position:absolute;left:27px;right:0;height:1px;background:#ff5967;pointer-events:none;z-index:3}
 .planner-now i{position:absolute;left:-3px;top:-2px;width:5px;height:5px;border-radius:50%;background:#ff5967}
-.planner-thread{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:10}
-.planner-thread path{fill:none;stroke:var(--panda-text-secondary);stroke-width:2;stroke-linecap:round}
-.planner-thread g circle{fill:var(--panda-text-disabled);stroke:var(--panda-text-secondary);stroke-width:1}.planner-thread g path{stroke:var(--panda-text-primary)}
 .planner-ghost{position:absolute;left:28px;right:0;z-index:5;pointer-events:none;min-height:1px;border:1px dashed var(--panda-border-strong);background:#a7b2c40c;border-radius:4px}
 .planner-ghost[data-selecting=true]{border-style:solid;border-color:#62a8ff;background:#62a8ff30}
-.planner-calendar-choice{display:flex;gap:7px;align-items:center;margin-top:20px;font-size:10px;color:var(--panda-text-muted)}
-.planner-calendar-choice select{flex:1;max-width:100%}
-.planner-hint{font-size:10px;color:var(--panda-text-muted);margin:10px 0 0;line-height:1.5;max-width:220px;min-height:30px}
-.planner-connect{font-size:11px;line-height:1.6;color:var(--panda-text-secondary);margin-top:14px}
 .planner-all-day{display:flex;flex-direction:column;gap:4px;font-size:9px;color:#b9c8df;margin:0 0 16px 28px}.planner-all-day span{background:#6383ad22;padding:5px;border-radius:4px}
 .planner-popover{position:absolute;right:12px;top:70px;z-index:15;width:240px;padding:16px;background:var(--panda-surface);border:1px solid #ffffff25;border-radius:14px;box-shadow:0 12px 40px #0009;font-size:11px}
 .planner-popover>header{display:flex;gap:10px;align-items:flex-start;margin-bottom:16px}.planner-popover>header strong{flex:1;line-height:1.5;overflow-wrap:anywhere}.planner-popover button{color:inherit}
 .event-time-fields{display:flex;gap:10px;margin-bottom:12px}.event-time-fields label{flex:1;min-width:0;color:var(--panda-text-muted);font-size:10px}.event-time-fields input{display:block;width:100%;min-width:0;margin-top:6px;border:1px solid #ffffff20;background:var(--panda-surface-inset);color:var(--panda-text-primary);padding:7px 5px;font:inherit;border-radius:6px;color-scheme:dark}
 .event-colors{display:flex;gap:10px;margin:8px 0 18px}.event-colors button{width:22px;height:22px;border-radius:50%;border:2px solid transparent}.event-colors button[aria-pressed=true]{outline:1px solid white;outline-offset:3px}.event-color-label{font-size:10px;color:var(--panda-text-muted);margin-top:18px}
 .planner-error{display:flex;gap:10px;color:#ffb8bd;background:var(--panda-surface);padding:9px;border-radius:8px;font-size:11px;margin-bottom:12px}.planner-error button{margin-left:auto}
-.planner-connect{font-size:11px;line-height:1.6;color:var(--panda-text-secondary)}.planner-all-day{display:flex;flex-direction:column;gap:4px;font-size:9px;color:#b9c8df;margin:0 0 14px 28px}.planner-all-day span{background:#6383ad22;padding:5px;border-radius:4px}
 
-@media(prefers-reduced-motion:reduce){.task-checklist,.planner-day{animation:none;transition:none}}
 
-/* Keep the connection target separate from move/delete controls. */
-.task-workspace .task-row:not(.add-todo-row){--task-action-inset:20px;padding-right:var(--task-action-inset)}
-.thread-node{right:-12px;width:24px;height:28px}
-.thread-node span{width:6px;height:6px;background:var(--panda-marker-muted)}
-.thread-node[data-linked=true],.task-row.is-connection-active .thread-node{opacity:1}
-.task-workspace .task-row.is-connection-active{background:var(--panda-surface-recessed);box-shadow:inset 0 0 0 1px #62a8ff38}
-.task-workspace[data-connecting] .task-row:not(.is-connection-active):hover,.task-workspace[data-connecting] .task-row:not(.is-connection-active):focus-within{background:transparent;box-shadow:none}
-.task-row.is-connection-active .thread-node span,.thread-node[aria-pressed=true] span{background:#62a8ff}
-.task-scheduled-time{font-size:9px;line-height:1.5;color:var(--panda-text-muted);white-space:normal;background-image:none!important;letter-spacing:0}
-.planner-thread .saved-thread{stroke:var(--panda-marker-muted);stroke-width:2;opacity:.52;transition:stroke 140ms ease,opacity 140ms ease}
-.planner-thread .saved-thread.is-active,.planner-thread .loose-thread{stroke:#62a8ff;opacity:1}
-.planner-thread .saved-thread-hit{stroke:transparent;stroke-width:10;pointer-events:none}
-.planner-thread .saved-thread-endpoint{fill:#62a8ff;stroke:none;opacity:0;pointer-events:none;transition:opacity 120ms ease}
-.planner-thread .saved-thread-endpoint.is-active{opacity:1}
-.planner-thread g circle{stroke:#62a8ff}
 .planner-event{transition:background-color 160ms ease,border-color 160ms ease,opacity 160ms ease}
+@media(prefers-reduced-motion:reduce){.planner-event,.task-workspace .task-row{transition:none}}
 .planner-event>button:first-child{transition:opacity 160ms ease}
 .planner-event.linked-event>button:first-child{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .planner-event[data-phase=moving]>button:first-child{cursor:grabbing}
-.planner-event[data-phase=selecting]{border:1px solid #83b9ff;background:#62a8ff45}
-.planner-event[data-phase=selecting]>button:first-child{opacity:0;pointer-events:none}
-.planner-event.is-connection-active{border-color:#62a8ff;box-shadow:inset 0 0 0 1px #62a8ff35}
 .planner-event[data-phase=saving]{opacity:.8;background:color-mix(in srgb,var(--event-color) 24%,var(--panda-surface-recessed))}
 .planner-ghost{border-color:#83b9ff;background:#62a8ff0d}
-@media(prefers-reduced-motion:reduce){.planner-thread .saved-thread,.planner-thread .saved-thread-endpoint,.planner-event,.planner-event>button:first-child{transition:none}}
-[data-reduced=true] .planner-thread .saved-thread,[data-reduced=true] .planner-thread .saved-thread-endpoint,[data-reduced=true] .planner-event,[data-reduced=true] .planner-event>button:first-child{transition:none}
 
 /* Editors stay attached to the clicked row/block and fit the visible notch. */
-.app-shell[data-view=tasks].is-open:has(.planner-popover) .notch-layout{height:auto;max-height:var(--screen-height)}
-.app-shell[data-view=tasks]:has(.planner-popover) .view-scroll{max-height:calc(var(--screen-height) - 125px);overflow:visible;flex:0 1 auto}
-.app-shell[data-view=tasks]:has(.planner-create-popover) .view-scroll{overflow:visible}
 .planner-popover{right:auto;top:auto;width:252px;max-width:calc(100vw - 32px);box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}
 .planner-popover>header{align-items:center;margin-bottom:14px}
 .event-title-field{flex:1;min-width:0}

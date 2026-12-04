@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initialState,reduce} from '../src/model.mjs';
+import {initialState,reduce,restore} from '../src/model.mjs';
 const now=new Date(2026,9,22,12).getTime(),id='00000000-0000-4000-8000-000000000001';
 const input={title:'  Draft portfolio story  ',start:now+3600000,end:now+7200000,calendarId:'work'};
 const event={eventId:'provider-event',calendarId:'work',start:input.start+900000,end:input.end+900000};
@@ -57,4 +57,15 @@ test('preview creation uses the same persisted task path without invoking native
  const result=await createTaskFromCalendar({...input,calendarId:''},{...f.options,native:false});
  assert.equal(result.ok,true);assert.deepEqual(f.trace,['persist','persisted','taskCalendarLinked']);assert.deepEqual(f.requests,[]);
  assert.equal(f.state.tasks[0].calendarLink.calendarId,'preview');assert.equal(f.state.tasks[0].calendarLink.start,input.start);assert.equal(f.state.tasks[0].calendarLink.end,input.end);assert.equal(f.state.tasks[0].calendarLink.missing,false);assert.match(f.state.tasks[0].calendarLink.eventId,/^[0-9a-f-]{36}$/i);
+});
+test('a detached Calendar connection still saves the task and its local time together',async()=>{
+ const {createTaskFromCalendar}=await import('../src/calendar-task-create.mjs'),f=fixture();
+ const result=await createTaskFromCalendar({...input,calendarId:'',localTimezone:'local'},f.options);
+ assert.equal(result.ok,true);
+ assert.deepEqual(f.trace,['persist','persisted']);
+ assert.deepEqual(f.requests,[]);
+ assert.deepEqual(f.state.tasks[0].plannedTime,{start:input.start,end:input.end,timezone:'local'});
+ assert.deepEqual(result.task,f.state.tasks[0]);
+ const restored=restore(JSON.parse(JSON.stringify(f.state)),now);
+ assert.deepEqual(restored.tasks[0],result.task);
 });

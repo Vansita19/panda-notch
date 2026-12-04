@@ -1,7 +1,7 @@
 import {reconcileTaskLinks,validSlot,plannerColors} from './planner.mjs';
-import {localDayKey,dayFromKey,liveTaskProgress,validTaskHistory,updateTaskHistory} from './month-progress.mjs';
+import {localDayKey,dayFromKey,liveTaskProgress,taskVisibleToday,validTaskHistory,updateTaskHistory} from './month-progress.mjs';
 import {initialTrackers,validTrackers,trackerSlots,trackerLimit,trackerTitle,trackerMask,trackerToday,validTrackerSlots,validTrackerGoalMinutes,validTrackerMinutes} from './tracker.mjs';
-import {reconcileCampaign,campaignDate,campaignTaskVisible,campaignEntry,campaignAcknowledgeHome,campaignSetEvidence,validCampaignState,validCampaignTaskMetadata} from './campaign.mjs';
+import {reconcileCampaign,campaignEntry,campaignAcknowledgeHome,campaignSetEvidence,validCampaignState,validCampaignTaskMetadata} from './campaign.mjs';
 import {normalizePinURL} from './links.mjs';
 import {restoreProjectIdea,saveProjectIdea,validProjectIdeas} from './project-ideas.mjs';
 
@@ -17,15 +17,25 @@ export function openingView(state,now=Date.now(),target){return target===undefin
 const minute=60000;
 export const stepTimerMinutes=(value,direction)=>Math.max(1,Math.min(120,(direction>0?Math.floor(value/5)+1:Math.ceil(value/5)-1)*5));
 export const dayKey=localDayKey;
-export const visibleTasks=(s,now=Date.now())=>s.tasks.filter(t=>campaignTaskVisible(t,now)&&(!t.done||(t.campaign?.campaign_id==='november-2026'?t.campaign.date===campaignDate(now):t.completedDay===dayKey(now))));
+export const visibleTasks=(s,now=Date.now())=>{
+ const today=dayKey(now);
+ return s.tasks.filter(task=>taskVisibleToday(task,now,today));
+};
 export function taskProgress(s,now=Date.now()){return liveTaskProgress(s.tasks,now);}
 const uid=()=>globalThis.crypto.randomUUID();
 export const messages=[{title:'Drink water, buddy.',sub:'A little sip. A little reset.',kind:'water'},{title:'Stretch your paws.',sub:'Your shoulders deserve a tiny break.',kind:'stretch'},{title:'Look up. Look far.',sub:'Give those lovely eyes a moment.',kind:'eyes'},{title:'One small thing at a time.',sub:'You’re doing better than you think.',kind:'kind'}];
 export const durations=(s,mode)=>({focus:s.settings.focusMinutes,short:s.settings.shortMinutes,long:s.settings.longMinutes}[mode]*60);
 const timerNotice=(mode,now)=>({kind:'timer',id:uid(),at:now,title:mode==='focus'?'Ready for a fresh start?':'You did it. Take a break.',sub:mode==='focus'?'Your next focus session is ready.':'Your break is ready when you are.'});
-export function initialState(now=Date.now()){
- return updateTaskHistory(reconcileCampaign({version:1,lastView:'today',trackers:initialTrackers(now),calendar:{mode:'sample',selectedIds:[]},pins:[],projectIdeas:[],notes:[],brainDump:'',brainDumpTitle:'',activeNoteId:null,reminders:[{id:'water',title:'Drink water, buddy.',intervalMinutes:60,enabled:true,sound:true,lastFired:now}],tasks:[{id:uid(),title:'Make something I’m proud of',section:'today',done:false,pinned:true,created:now,due:null,priority:'medium'},{id:uid(),title:'Take a little walk outside',section:'today',done:false,pinned:false,created:now,due:null,priority:'medium'}],draft:'',events:sampleEvents(now),settings:{mascotName:'Bubu',mascotSounds:true,reminderDisplaySeconds:5,focusMinutes:25,shortMinutes:5,longMinutes:15,nudgeMinutes:60,startHour:9,endHour:22,quiet:false,pausedUntil:0,reducedMotion:false,sound:true,categories:{water:true,stretch:true,eyes:true,kind:true},leadMinutes:5},timer:{mode:'focus',seconds:1500,running:false,startedAt:null,sessions:0,taskId:null},alert:null,seen:{},snoozed:{},lastNudge:now,nudgeIndex:0,welcomed:false},now),now);
+export function initialState(now=Date.now(),{sample=true}={}){
+ const tasks=sample?[
+  {id:uid(),title:'Make something I’m proud of',section:'today',done:false,pinned:true,created:now,due:null,priority:'medium'},
+  {id:uid(),title:'Take a little walk outside',section:'today',done:false,pinned:false,created:now,due:null,priority:'medium'}
+ ]:[];
+ return updateTaskHistory(reconcileCampaign({version:1,lastView:'today',trackers:initialTrackers(now),calendar:{mode:sample?'sample':'off',selectedIds:[]},pins:[],projectIdeas:[],notes:[],brainDump:'',brainDumpTitle:'',activeNoteId:null,reminders:[{id:'water',title:'Drink water, buddy.',intervalMinutes:60,enabled:true,sound:true,lastFired:now}],tasks,draft:'',events:sample?sampleEvents(now):[],settings:{mascotName:'Bubu',mascotSounds:true,reminderDisplaySeconds:5,focusMinutes:25,shortMinutes:5,longMinutes:15,nudgeMinutes:60,startHour:9,endHour:22,quiet:false,pausedUntil:0,reducedMotion:false,sound:true,categories:{water:true,stretch:true,eyes:true,kind:true},leadMinutes:5},timer:{mode:'focus',seconds:1500,running:false,startedAt:null,sessions:0,taskId:null},alert:null,seen:{},snoozed:{},lastNudge:now,nudgeIndex:0,welcomed:false},now),now);
 }
+const validPlannedTime=(time,task)=>time&&validSlot(time.start,time.end)
+ &&(time.timezone==='Asia/Kolkata'||(time.timezone==='local'&&!task.campaign))
+ &&(time.color===undefined||plannerColors.includes(time.color));
 export function sampleEvents(now){return [{id:uid(),title:'A little planning time',start:now+20*minute,end:now+50*minute,color:'blue'},{id:uid(),title:'Make room for creative work',start:now+90*minute,end:now+150*minute,color:'peach'}];}
 export function remaining(t,now=Date.now()){return Math.max(0,Math.ceil(t.seconds-(t.running?Math.max(0,now-t.startedAt)/1000:0)));}
 export function validateState(x){
@@ -37,7 +47,7 @@ export function validateState(x){
  if(x.campaign!==undefined&&!validCampaignState(x.campaign))fail();
  for(const task of x.tasks){
   if(task.campaign!==undefined&&!validCampaignTaskMetadata(task))fail();
-  const time=task.plannedTime;if(time!==undefined&&time!==null&&(!record(time)||!validSlot(time.start,time.end)||time.timezone!=='Asia/Kolkata'||(time.color!==undefined&&!plannerColors.includes(time.color))))fail();
+  const time=task.plannedTime;if(time!==undefined&&time!==null&&(!record(time)||!validPlannedTime(time,task)))fail();
  }
  if((x.taskHistory!==undefined||x.taskHistoryDay!==undefined)&&!validTaskHistory(x.taskHistory,x.taskHistoryDay))fail();
  if(x.lastGreetingDay!=null&&(typeof x.lastGreetingDay!=='string'||!/^\d{4}-\d{1,2}-\d{1,2}$/.test(x.lastGreetingDay)))fail();
@@ -83,7 +93,7 @@ export function reduce(state,a,now=Date.now()){
  case 'campaignEvidence':try{return updateTaskHistory(campaignSetEvidence(base,a.id,a.evidence,now),now);}catch{return base;}
  case 'taskPlannedTime':{
   const task=s.tasks.find(task=>task.id===a.id),time=a.time;
-  if(!task||time!==null&&(!time||!validSlot(time.start,time.end)||time.timezone!=='Asia/Kolkata'||(time.color!==undefined&&!plannerColors.includes(time.color))))return base;
+  if(!task||time!==null&&!validPlannedTime(time,task))return base;
   if(JSON.stringify(task.plannedTime)===JSON.stringify(time))return base;
   task.plannedTime=time===null?null:structuredClone(time);break;
  }

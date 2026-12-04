@@ -5,11 +5,11 @@ import './task-planner.css';
 
 type Slot={start:number;end:number};
 type Result={ok:boolean;task?:unknown;error?:string};
-type Props={slot:Slot;root:RefObject<HTMLElement|null>;anchor:()=>HTMLElement|null;onCreate:(title:string)=>Promise<Result>;onClose:()=>void};
-const clock=(time:number)=>new Date(time).toLocaleTimeString([],{hour:'numeric',minute:'2-digit',hour12:true});
+type Props={slot:Slot;timezone?:string;root:RefObject<HTMLElement|null>;anchor:()=>HTMLElement|null;onCreate:(title:string)=>Promise<Result>;onClose:()=>void};
+const clock=(time:number,timeZone?:string)=>new Date(time).toLocaleTimeString([],{hour:'numeric',minute:'2-digit',hour12:true,timeZone});
 
 /** Naming a new time slot never rewrites or duplicates an existing task. */
-export function NewEventComposer({slot,root,anchor,onCreate,onClose}:Props){
+export function NewEventComposer({slot,timezone,root,anchor,onCreate,onClose}:Props){
  const [title,setTitle]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const layer=useRef<HTMLFormElement>(null),input=useRef<HTMLInputElement>(null),titleRef=useRef(''),pending=useRef(false),mounted=useRef(true),anchorRef=useRef(anchor);
  anchorRef.current=anchor;
@@ -33,9 +33,9 @@ export function NewEventComposer({slot,root,anchor,onCreate,onClose}:Props){
   catch(reason:any){if(mounted.current)setError(reason?.message||'Could not add this event. Try again.');}
   finally{pending.current=false;if(mounted.current)setBusy(false);}
  };
- return <form className="planner-create-popover" ref={layer} style={{visibility:'hidden'}} role="dialog" aria-label="New calendar event" onPointerDown={event=>event.stopPropagation()} onSubmit={submit}>
-  <input ref={input} autoFocus aria-label="Event name" placeholder="Event name" value={title} maxLength={500} disabled={busy} onChange={event=>{titleRef.current=event.target.value;setTitle(event.target.value);if(error)setError('');}}/>
-  <span className="planner-create-time">{clock(slot.start)} – {clock(slot.end)}</span>
+ return <form className="planner-create-popover" ref={layer} style={{visibility:'hidden'}} role="dialog" aria-label="New calendar task" onPointerDown={event=>event.stopPropagation()} onSubmit={submit}>
+  <input ref={input} autoFocus aria-label="Task name" placeholder="Task name" value={title} maxLength={500} disabled={busy} onChange={event=>{titleRef.current=event.target.value;setTitle(event.target.value);if(error)setError('');}}/>
+  <span className="planner-create-time">{clock(slot.start,timezone)} – {clock(slot.end,timezone)}</span>
   {error&&<span className="planner-create-error" role="alert">{error}</span>}
   <div className="planner-create-actions"><Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" size="sm" disabled={busy||!title.trim()}>{busy?'Adding…':'Add'}</Button></div>
  </form>;

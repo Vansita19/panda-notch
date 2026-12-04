@@ -272,28 +272,7 @@ html[data-input-modality=keyboard] .app-shell button:focus-visible{outline:none!
 .notch-visual{flex:0 0 auto}
 .app-shell.native.is-open .notch-surface{max-height:none}
 
-/* Pins reuse the same compact rows and Arc controls as the other views. */
 .main-tabs button{padding-left:5px!important;padding-right:5px!important}
-.pins-view{display:flex;flex-direction:column;min-height:180px;gap:14px}
-.pins-list{display:flex;flex-direction:column;gap:4px}
-.pin-row{display:flex;align-items:center;gap:9px;min-height:48px}
-.pin-kind{color:var(--panda-text-muted);display:flex;flex:none}
-.pin-label{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-.pin-label strong{font-size:12px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pin-label span{font-size:10px;color:var(--panda-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pin-row button{flex:none;padding:6px!important;min-width:26px}
-.pin-drag{background:none;border:0;color:var(--panda-text-muted);cursor:grab;touch-action:none}
-.pin-drag:active{cursor:grabbing}
-.pins-empty{display:flex;align-items:center;flex-direction:column;gap:10px;padding:24px 0;color:var(--panda-text-muted);font-size:11px}
-.pins-empty strong{color:var(--panda-text-primary);font-size:13px;font-weight:550}
-.pins-footer{display:flex;justify-content:space-between;margin-top:auto;padding-top:8px}
-.pin-form{display:flex;flex-direction:column;gap:10px;padding:8px 2px}
-.pin-form>div:last-child{display:flex;justify-content:flex-end;gap:6px}
-.pin-form>span{font-size:11px;color:#e5a6a6}
-/* Fill the tab viewport so actions stay aligned with the other page footers. */
-.pins-view{height:100%;min-height:0}
-.pins-list{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin}
-.pins-footer{flex-shrink:0;margin-top:auto}
 
 /* Brain dump grows naturally: composer first, saved notes immediately below. */
 .app-shell[data-view=dump].is-open .notch-layout{height:auto;max-height:var(--screen-height)}
@@ -314,11 +293,6 @@ html[data-input-modality=keyboard] .note-composer:focus-within{border-color:#649
 /* Pins uses its content height, growing until the display limit. */
 .app-shell[data-view=pins].is-open .notch-layout{height:auto;max-height:var(--screen-height)}
 .app-shell[data-view=pins] .view-scroll{flex:0 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.pins-view{height:auto;min-height:0;flex:0 1 auto}
-.pins-list{flex:0 1 auto;min-height:0;overflow-y:auto}
-.pin-row{flex-shrink:0}
-.pin-label{cursor:grab;user-select:none;-webkit-user-select:none}
-.pin-label:active{cursor:grabbing}
 /* Keep note editor actions together; only the action group aligns right. */
 .note-save-row:has(>button:first-child){justify-content:flex-end}
 .note-save-row:has(>button:first-child)>button{margin-left:0}
@@ -381,28 +355,21 @@ body{position:fixed;inset:0}
 .app-shell[data-view=today].is-open:not([data-resizing]) .view-scroll{flex:0 1 auto;overflow-y:auto;overflow-x:hidden}
 .app-shell.is-menu-home .open-content{padding-bottom:27px}
 
-/* Compact reverses the painted wide composition before changing its layout. */
-.app-shell[data-planner-contracting=true][data-view=tasks] .view-scroll{overflow:visible}
-.app-shell[data-planner-contracting=true] .task-workspace{width:calc(var(--planner-layout-width) - 36px);height:var(--planner-workspace-height);min-height:0;overflow:visible}
-.app-shell[data-planner-contracting=true] .planner-day{pointer-events:none}
-.app-shell[data-planner-contracting=true] .task-checklist{width:var(--task-column-width)}
-
 /* Navigation and the chosen page share one reveal; they never arrive in separate layouts. */
 .panel-body{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
 
-/* Priority keeps one click target; only timing makes room for contextual actions. */
+/* List timing is clickable; the priority stays available beside the row actions. */
 .task-workspace .task-text{display:flex;align-items:center;flex-wrap:wrap;column-gap:calc(12px + var(--task-action-reveal));row-gap:3px;margin-right:25px}
 .task-workspace .task-text>.task-title{flex:1 1 96px;min-width:0;max-width:calc(100% - var(--task-action-reveal));overflow-wrap:anywhere}
 .task-workspace .task-text>.task-meta{display:inline-flex;align-items:center;justify-content:flex-end;flex:0 1 auto;min-width:0;max-width:calc(100% - var(--task-action-reveal));margin-left:auto;background-image:none!important;transform:translateX(0);transition:transform 200ms cubic-bezier(.22,1,.36,1)}
-.task-workspace .task-meta>.task-scheduled-time{min-width:0;white-space:normal;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.task-workspace .task-scheduled-time{opacity:1;visibility:visible;transition:opacity 180ms cubic-bezier(.22,1,.36,1),visibility 0s}
-.app-shell[data-planning=true] .task-scheduled-time{opacity:0;visibility:hidden;transition:opacity 140ms ease,visibility 0s 140ms}
+.task-workspace .task-scheduled-time{display:inline-flex;align-items:center;min-width:0;padding:3px 0;font-size:10px;font-weight:500;line-height:1.2;color:var(--panda-text-muted);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.task-workspace .task-scheduled-time:is(:hover,:focus-visible){color:var(--panda-text-primary)}
 .task-workspace .task-row>.task-row-priority{position:absolute;right:var(--task-action-inset);top:50%;display:inline-flex;width:13px;min-width:13px;margin:0;background-image:none!important;white-space:nowrap;transform:translateY(-50%);transition:none}
 .task-workspace .row-actions{position:absolute;right:calc(var(--task-action-inset) + 25px);top:50%;width:48px;transform:translate(6px,-50%);opacity:0;pointer-events:none;transition:transform 200ms cubic-bezier(.22,1,.36,1),opacity 200ms cubic-bezier(.22,1,.36,1)}
 .task-workspace .task-row:hover .task-meta,.task-workspace .task-row:focus-within .task-meta{transform:translateX(calc(-1 * var(--task-action-reveal)))}
 .task-workspace .task-row:hover .row-actions,.task-workspace .task-row:focus-within .row-actions{transform:translate(0,-50%);opacity:1;pointer-events:auto}
-@media(prefers-reduced-motion:reduce){.task-workspace .task-meta,.task-workspace .row-actions,.task-workspace .task-scheduled-time,.app-shell[data-planning=true] .task-scheduled-time{transition:none}}
-[data-reduced=true] .task-workspace .task-meta,[data-reduced=true] .task-workspace .row-actions,[data-reduced=true] .task-workspace .task-scheduled-time,[data-input-modality=keyboard] .task-workspace .task-meta,[data-input-modality=keyboard] .task-workspace .row-actions{transition:none}
+@media(prefers-reduced-motion:reduce){.task-workspace .task-meta,.task-workspace .row-actions{transition:none}}
+[data-reduced=true] .task-workspace .task-meta,[data-reduced=true] .task-workspace .row-actions,[data-input-modality=keyboard] .task-workspace .task-meta,[data-input-modality=keyboard] .task-workspace .row-actions{transition:none}
 /* Feedback sits beneath the painted notch, outside its animated clipping canvas. */
 .toast-position{position:absolute;left:0;right:0;top:0;z-index:50;display:grid;justify-items:center;row-gap:8px;pointer-events:none}
 .notch-feedback-stack>.toast{position:relative;inset:auto;width:max-content;max-width:min(372px,calc(100% - 28px));min-height:40px;margin:0;pointer-events:auto}

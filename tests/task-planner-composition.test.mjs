@@ -16,15 +16,15 @@ function visit(node){
 visit(ast);assert.equal(renderers.size,2,'The fixture must exercise App’s actual taskMeta and row renderers');
 const bundled=await build({stdin:{contents:`
  import {TaskPriority} from './src/components/TaskPriority';
- import {taskSchedule} from './src/task-schedule.mjs';
- const motion={div:'task-row'},Checkbox='checkbox',InlineTaskName='task-name-input',X='delete-icon';
+ import {taskScheduleForDay} from './src/task-schedule.mjs';
+ const motion={div:'task-row'},Checkbox='checkbox',InlineTaskName='task-name-input',X='delete-icon',Pencil='edit-icon',Clock3='clock-icon';
  export const renderPriority=props=>TaskPriority(props);
- export function renderLinkedRow(task,{planning,planningLayout,planningContracting}){
-  const dispatch=()=>{},complete=()=>{},remove=()=>{},setPlannerExpanded=()=>{},setDrag=()=>{},renameTask=()=>{};
+ export function renderLinkedRow(task,now,openDetails){
+  const dispatch=()=>{},complete=()=>{},remove=()=>{},setDrag=()=>{},renameTask=()=>{},setRenamingTask=()=>{};
   const renamingTask=null,drag=null,s={tasks:[task]},clock=()=> '9:00 AM';
   const taskMeta=${renderers.get('taskMeta')};
   const row=${renderers.get('row')};
-  return row(task,undefined,{type:'edit-control',props:{}});
+  return row(task,openDetails);
  }`,sourcefile:'task-row-fixture.tsx',loader:'tsx',resolveDir:new URL('..',import.meta.url).pathname},bundle:true,write:false,platform:'node',format:'esm',jsx:'automatic',plugins:[{
  name:'composition-jsx',setup(builder){
   builder.onResolve({filter:/^react\/jsx-runtime$/},()=>({path:'jsx-runtime',namespace:'fixture'}));
@@ -33,12 +33,8 @@ const bundled=await build({stdin:{contents:`
  }
 }]});
 const {renderLinkedRow,renderPriority}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
-const task={id:'linked-task',title:'Prepare a portfolio presentation with a long descriptive task title',priority:'medium',done:false,calendarLink:{start:1000,end:3601000,missing:false}};
-const phases=[
- ['expanded',{planning:true,planningLayout:true,planningContracting:false}],
- ['contracting',{planning:false,planningLayout:true,planningContracting:true}],
- ['compact',{planning:false,planningLayout:false,planningContracting:false}]
-];
+const today=new Date(2026,9,22,12).getTime();
+const task={id:'linked-task',title:'Prepare a portfolio presentation with a long descriptive task title',priority:'medium',done:false,calendarLink:{start:today,end:today+3600000,missing:false}};
 function find(node,className,path=[]){
  if(!node||typeof node!=='object')return null;
  if(node.props?.className?.split(' ').includes(className))return {node,path};
@@ -49,38 +45,25 @@ function find(node,className,path=[]){
  return null;
 }
 
-test('linked timing retains its place in the same task row through every planner phase',()=>{
- let timingPath,titlePath;
- for(const [phase,state] of phases){
-  const row=renderLinkedRow(task,state),timing=find(row,'task-scheduled-time'),title=find(row,'task-title');
-  assert.equal(row.key,task.id);assert.equal(row.props['data-linked-task'],task.id);
-  assert.ok(timing,`${phase} must retain the timing node so task text does not reflow`);
-  assert.ok(title);
-  if(timingPath){assert.deepEqual(timing.path,timingPath);assert.deepEqual(title.path,titlePath);}
-  timingPath=timing.path;titlePath=title.path;
-  assert.notEqual(timing.node.props.hidden,true,`${phase} must keep the timing in layout`);
-  assert.notEqual(timing.node.props.style?.display,'none',`${phase} must preserve its layout space`);
-  assert.notEqual(timing.node.props.style?.position,'absolute',`${phase} must preserve its layout space`);
- }
-});
-test('expanded timing is hidden from assistive technology while compact timing is available',()=>{
- const expanded=find(renderLinkedRow(task,phases[0][1]),'task-scheduled-time');
- const compact=find(renderLinkedRow(task,phases[2][1]),'task-scheduled-time');
- assert.ok(expanded,'Expanded rows keep their timing node mounted');
- assert.equal(expanded.node.props['aria-hidden'],true);
- assert.ok(compact);assert.notEqual(compact.node.props['aria-hidden'],true);
+test('the checklist time control opens task details and omits yesterday’s time',()=>{
+ const calls=[],anchor={id:'button'},openDetails=(...args)=>calls.push(args);
+ const row=renderLinkedRow(task,today,openDetails),timing=find(row,'task-scheduled-time').node;
+ assert.equal(row.key,task.id);
+ assert.equal(timing.type,'button');assert.match(timing.props['aria-label'],/Change time/);
+ timing.props.onClick({currentTarget:anchor});
+ assert.deepEqual(calls,[[task,anchor]]);
+ const carried=find(renderLinkedRow(task,today+86400000,openDetails),'task-scheduled-time').node;
+ assert.match(carried.props['aria-label'],/Set time/);assert.equal(carried.props.children.type,'clock-icon');
 });
 
-test('priority is anchored outside the moving timing and reveal containers in every planner phase',()=>{
- for(const [phase,state] of phases){
-  const row=renderLinkedRow(task,state),priority=find(row,'task-row-priority'),metadata=find(row,'task-meta'),actions=find(row,'row-actions');
-  assert.ok(priority,`${phase} must render the stable priority control`);
-  assert.equal(priority.path.length,1,'The control is anchored directly to the task row');
-  assert.equal(find(metadata.node,'task-row-priority'),null,'Timing translations cannot move the priority hit area');
-  assert.equal(find(actions.node,'task-row-priority'),null,'Revealing actions cannot move the priority hit area');
-  assert.match(actions.node.props.children[0].props['aria-label'],/^Delete /);
-  assert.equal(actions.node.props.children[1].type,'edit-control','Actions run cross, pencil, then the fixed priority');
- }
+test('list priority remains anchored beside the delete and rename actions',()=>{
+ const row=renderLinkedRow(task,today,()=>{}),priority=find(row,'task-row-priority'),metadata=find(row,'task-meta'),actions=find(row,'row-actions');
+ assert.ok(priority);
+ assert.equal(priority.path.length,1,'The control is anchored directly to the task row');
+ assert.equal(find(metadata.node,'task-row-priority'),null);
+ assert.equal(find(actions.node,'task-row-priority'),null);
+ assert.match(actions.node.props.children[0].props['aria-label'],/^Delete /);
+ assert.match(actions.node.props.children[1].props['aria-label'],/^Edit /);
 });
 
 test('clicking the actual priority control changes its value without bubbling into calendar navigation',()=>{

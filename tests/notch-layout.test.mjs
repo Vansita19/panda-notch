@@ -194,6 +194,7 @@ test('contextual side notches reserve host width and leave the central layout an
  f.render('today',true,200);
  const clip=f.visual.current.style.clipPath;
  f.render('today',true,200,{sideReserve:184});
+ assert.deepEqual({width:f.sizes.at(-1).surfaceWidth,height:f.sizes.at(-1).surfaceHeight},{width:400,height:200});
  assert.equal(f.sizes.at(-1).width,400+28+184);
  assert.equal(f.sizes.at(-1).height,216);
  assert.equal(f.layout.current.style.width,'400px');

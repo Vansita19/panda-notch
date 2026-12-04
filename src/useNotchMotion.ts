@@ -25,7 +25,7 @@ export function useNotchMotion(surface:RefObject<HTMLDivElement|null>,visual:Ref
    const frameHeight=height+(height>safe?16:0)+(overlayHeight.current?overlayHeight.current+8:0)+latest.current.pullReserve,available=latest.current.availableHeight;
    // Side notches occupy transparent host space. The central panel keeps its own width.
    const extraWidth=isOpen||frame.dataset.moving==='true'?latest.current.sideReserve:0;
-   host('resize',{width:width+28+extraWidth,height:available!==undefined&&Number.isFinite(available)&&available>0?Math.min(frameHeight,available+15):frameHeight,open:isOpen});
+   host('resize',{width:width+28+extraWidth,height:available!==undefined&&Number.isFinite(available)&&available>0?Math.min(frameHeight,available+15):frameHeight,open:isOpen,surfaceWidth:width,surfaceHeight:height});
   },()=>{
    if(!latest.current.open){contentAnimation.current?.cancel();contentAnimation.current=null;}
    latest.current.onRest();

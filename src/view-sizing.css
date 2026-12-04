@@ -31,22 +31,26 @@
  overscroll-behavior:contain;
 }
 
-/* The two planner columns share a viewport, never a scroll position. */
-.app-shell[data-view=tasks]:is([data-planning=true],[data-planner-contracting=true]).is-open .view-scroll{
+/* The timeline scrolls independently of the view switch and hour controls. */
+.app-shell[data-todo-mode=calendar] .view-scroll{
  display:flex;
  flex-direction:column;
- overflow:visible;
- max-height:none;
  min-height:0;
- flex:0 1 auto;
+ overflow:visible;
 }
-.task-workspace[data-active=true]{height:487px;max-height:100%;min-height:0;flex:0 1 auto;grid-template-rows:minmax(0,1fr)}
-.task-workspace[data-active=true]>.task-checklist{display:flex;flex-direction:column;align-self:stretch;min-height:0}
-.task-workspace[data-active=true] .todo-heading-row{flex:none}
-.task-workspace[data-active=true] .task-list{flex:0 1 auto;min-height:0;width:calc(100% + 12px);margin-right:-12px;padding-right:12px;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-width:thin;scrollbar-color:#484c5366 transparent}
-.task-workspace[data-active=true]>.planner-day{display:flex;flex-direction:column;align-self:stretch;min-height:0;padding-bottom:0}
-.planner-day .planner-hours{flex:none}
-.planner-calendar-scroll{min-height:0;flex:1 1 auto;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-width:thin;scrollbar-color:#484c5366 transparent;padding:6px 2px 10px 0;scroll-padding-block:12px}
+.task-workspace[data-mode=calendar]{max-height:100%;min-height:0;flex:0 1 auto}
+.task-workspace[data-mode=calendar]>.planner-day{flex:1 1 auto}
+.planner-calendar-scroll{
+ min-height:0;
+ flex:1 1 auto;
+ overflow-y:auto;
+ overflow-x:hidden;
+ overscroll-behavior:contain;
+ scrollbar-width:thin;
+ scrollbar-color:#484c5366 transparent;
+ padding:6px 2px 10px 0;
+ scroll-padding-block:12px;
+}
 .planner-calendar-scroll:focus-visible{outline:1px solid #b7c8ff;outline-offset:2px;border-radius:3px}
 .planner-calendar-scroll .planner-hour>span{width:32px}
 .planner-calendar-scroll .planner-now{left:39px}
@@ -54,8 +58,6 @@
 .planner-calendar-scroll .planner-all-day{margin-left:40px}
 .task-workspace button.task-title{padding:0;border:0;background:none;font:inherit;color:inherit;line-height:inherit;text-align:left}
 .task-workspace .done button.task-title{color:#767d87;text-decoration:line-through;text-decoration-color:#717c8f}
-
-.app-shell[data-planner-contracting=true] .task-list{flex:none;max-height:var(--planner-task-viewport-height);overflow-y:auto}
 
 .panel-heading .workspace-action{
  flex:none;
@@ -88,13 +90,13 @@
  overscroll-behavior:contain;
 }
 .app-shell.is-workspace[data-view=focus] .view-scroll,
-.app-shell.is-workspace[data-planning=true] .view-scroll{
+.app-shell.is-workspace[data-todo-mode=calendar] .view-scroll{
  display:flex;
  flex-direction:column;
 }
 .app-shell.is-workspace .focus-dial-view{flex:none;margin-block:auto}
 .app-shell.is-workspace .task-checklist{width:100%}
-.app-shell.is-workspace .task-workspace[data-active=true]{height:auto;flex:1 1 auto}
+.app-shell.is-workspace .task-workspace[data-mode=calendar]{flex:1 1 auto}
 .app-shell.is-workspace .toast-position{top:auto;bottom:12px}
 
 .resting-rail-status {

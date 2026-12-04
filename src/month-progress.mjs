@@ -1,4 +1,4 @@
-import {campaignDate,campaignTaskVisible} from './campaign.mjs';
+import {campaignActive,campaignDate,campaignTaskVisible} from './campaign.mjs';
 const historyLimit=3660;
 const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.getPrototypeOf(value)===Object.prototype;
 export function localDayKey(now=Date.now()){
@@ -10,9 +10,15 @@ export function dayFromKey(key){
  date.setFullYear(year,month-1,day);date.setHours(0,0,0,0);
  return year>=1&&date.getFullYear()===year&&date.getMonth()===month-1&&date.getDate()===day&&localDayKey(date)===key?date.getTime():null;
 }
+export function taskVisibleToday(task,now,today=localDayKey(now)){
+ if(!campaignTaskVisible(task,now))return false;
+ if(!task.done)return true;
+ if(task.campaign?.campaign_id==='november-2026'&&campaignActive(now))return task.campaign.date===campaignDate(now);
+ return task.completedDay===today;
+}
 export function liveTaskProgress(tasks,now=Date.now()){
  const today=localDayKey(now);let done=0,total=0;
- for(const task of tasks){if(campaignTaskVisible(task,now)&&(!task.done||(task.campaign?.campaign_id==='november-2026'?task.campaign.date===campaignDate(now):task.completedDay===today))){total++;if(task.done)done++;}}
+ for(const task of tasks){if(taskVisibleToday(task,now,today)){total++;if(task.done)done++;}}
  return {done,total};
 }
 export function validTaskHistory(history,day){

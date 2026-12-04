@@ -1,4 +1,4 @@
-import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {AnimatePresence,motion,MotionConfig} from 'motion/react';
 import {Plus,ArrowUpRight,ArrowUp,ArrowDown,ChevronDown,Check,Clock3,CalendarDays,ListTodo,Timer,Settings,Pin,Play,Pause,RotateCcw,X,Trash2,Moon,Sun,ArrowLeft,Download,Upload,Volume2,VolumeX,Leaf,Sparkles,Pencil,GripVertical,Menu,Bell,NotebookPen} from 'lucide-react';
 import {Button} from './arc/button/button';
@@ -20,7 +20,7 @@ import {finishesVisibleTasks,taskCelebrationMs} from './task-completion.mjs';
 import {renameTaskWithCalendar} from './task-rename.mjs';
 import {MenuHome} from './components/MenuHome';
 import {campaignEntry,campaignProgress,campaignSetEvidence,validateCampaignBrief} from './campaign.mjs';
-import {taskSchedule} from './task-schedule.mjs';
+import {taskSchedule,taskScheduleForDay} from './task-schedule.mjs';
 import {navigationOptions} from './navigation';
 import {writeCalendar,isCalendarWritePending} from './calendar-write';
 import {deleteTaskWithCalendar} from './task-calendar-actions.mjs';
@@ -38,18 +38,16 @@ import {host,native} from './bridge';
 import {playPandaSound} from './sounds';
 import {useNotchMotion} from './useNotchMotion';
 import {notchMotion,restingNotchWidth} from './notch-motion.mjs';
-import {createPlannerMotion} from './planner-motion.mjs';
-import {plannerCompactHeight} from './planner-layout.mjs';
 const clock=(ms:number,timeZone?:string)=>new Date(ms).toLocaleTimeString([],{hour:'numeric',minute:'2-digit',hour12:true,...(timeZone?{timeZone}:{})});
 const openCalendar=()=>{if(native)host('openNotionCalendar');else window.open('https://calendar.notion.so','_blank','noopener,noreferrer');};
 const fmt=(s:number)=>`${Math.floor(s/60).toString().padStart(2,'0')}:${(s%60).toString().padStart(2,'0')}`;
 const dateInput=(n:number)=>{const d=new Date(n);return new Date(n-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
-function load(){try{const x=window.__PANDA_SAVED__??JSON.parse(localStorage.getItem('panda-state')||'null');return x?restore(x):initialState();}catch{window.__PANDA_CONFIG__={...window.__PANDA_CONFIG__,storageWarning:'Your saved data could not be read. A backup is preserved; export this session before closing.'};return initialState();}}
+function load(){try{const x=window.__PANDA_SAVED__??JSON.parse(localStorage.getItem('panda-state')||'null');return x?restore(x):initialState(Date.now(),{sample:!native});}catch{window.__PANDA_CONFIG__={...window.__PANDA_CONFIG__,storageWarning:'Your saved data could not be read. A backup is preserved; export this session before closing.'};return initialState(Date.now(),{sample:!native});}}
 type Presentation = 'notch' | 'dragging' | 'dropped' | 'window';
 
 export default function App(){
- const [s,setS]=useState(load),[now,setNow]=useState(Date.now()),[open,setOpen]=useState(!native),[closing,setClosing]=useState(false),[addingTodo,setAddingTodo]=useState(false),[tab,setTab]=useState(()=>openingView(s,Date.now())),[section,setSection]=useState('today'),[edit,setEdit]=useState<any>(null),[toast,setToast]=useState<any>(null),[celebrate,setCelebrate]=useState(false),[config,setConfig]=useState(window.__PANDA_CONFIG__||{availableHeight:window.innerHeight-20}),[storageError,setStorageError]=useState(window.__PANDA_CONFIG__?.storageWarning||''),[drag,setDrag]=useState<string|null>(null),[peek,setPeek]=useState(false),[petLine,setPetLine]=useState(''),[calendarInfo,setCalendarInfo]=useState<any>({status:'notConnected',calendars:[]});
- const [planning,setPlanning]=useState(false),[planningLayout,setPlanningLayout]=useState(false),[planningContracting,setPlanningContracting]=useState(false),[plannerGeometry,setPlannerGeometry]=useState<{width:number;workspaceHeight:number;taskViewportHeight:number}|null>(null),[music,setMusic]=useState<any>(null),[showNavigation,setShowNavigation]=useState(()=>openingView(s,Date.now())!=='today');
+ const [s,setS]=useState(load),[now,setNow]=useState(Date.now()),[open,setOpen]=useState(!native),[closing,setClosing]=useState(false),[addingTodo,setAddingTodo]=useState(false),[tab,setTab]=useState(()=>openingView(s,Date.now())),[edit,setEdit]=useState<any>(null),[toast,setToast]=useState<any>(null),[celebrate,setCelebrate]=useState(false),[config,setConfig]=useState(window.__PANDA_CONFIG__||{availableHeight:window.innerHeight-20}),[storageError,setStorageError]=useState(window.__PANDA_CONFIG__?.storageWarning||''),[drag,setDrag]=useState<string|null>(null),[peek,setPeek]=useState(false),[petLine,setPetLine]=useState(''),[calendarInfo,setCalendarInfo]=useState<any>({status:'notConnected',calendars:[]});
+ const [music,setMusic]=useState<any>(null),[showNavigation,setShowNavigation]=useState(()=>openingView(s,Date.now())!=='today');
  const [presentation,setPresentation]=useState<Presentation>('notch');
  const presentationRef=useRef<Presentation>('notch');
  const present=(next:Presentation)=>{presentationRef.current=next;setPresentation(next);};
@@ -63,32 +61,15 @@ export default function App(){
  const [manualHeightView,setManualHeightView]=useState<string|null>(null),[renamingTask,setRenamingTask]=useState<string|null>(null);
  const [completionPulse,setCompletionPulse]=useState(0),completionTimer=useRef<ReturnType<typeof setTimeout>|null>(null),completionCount=useRef(0);
  const cancelTaskCelebration=()=>{clearTimeout(completionTimer.current);completionTimer.current=null;setCompletionPulse(0);};
- const [todoPeriod,setTodoPeriod]=useState<TodoPeriod>('today'),pendingTodoPeriod=useRef<TodoPeriod|null>(null);
- const contentView=tab==='tasks'?`tasks-${todoPeriod}`:tab;
- const selectView=(target:string)=>{cancelTaskCelebration();if(target!=='tasks')resetPlanner();setManualHeightView(null);setRenamingTask(null);setTab(target);dispatch({type:'view',view:target});};
- const pendingTaskScroll=useRef<number|null>(null),pendingCompactScroll=useRef<number|null>(null);
- const compactPaintHeight=useRef<number|null>(null);
- const planningRef=useRef(false),contractionRef=useRef(false),plannerMotion=useRef<ReturnType<typeof createPlannerMotion>|null>(null);planningRef.current=planning;
- if(!plannerMotion.current)plannerMotion.current=createPlannerMotion();
- const finishPlannerContraction=()=>{if(!contractionRef.current)return;contractionRef.current=false;setPlanningContracting(false);setPlanningLayout(false);if(pendingTodoPeriod.current){pendingCompactScroll.current=null;setTodoPeriod(pendingTodoPeriod.current);pendingTodoPeriod.current=null;}};
- const resetPlanner=()=>{plannerMotion.current?.finish(surface.current);planningRef.current=false;contractionRef.current=false;pendingTodoPeriod.current=null;pendingTaskScroll.current=null;pendingCompactScroll.current=null;setPlanning(false);setPlanningLayout(false);setPlanningContracting(false);};
- const setPlannerExpanded=(expanded:boolean)=>{
-  if(planningRef.current===expanded)return;
-  if(surface.current&&presentationRef.current==='notch')plannerMotion.current?.capture(surface.current);
-  compactPaintHeight.current=null;
-  planningRef.current=expanded;
-  if(expanded){pendingTaskScroll.current=contractionRef.current?(layout.current?.querySelector<HTMLElement>('.task-list')?.scrollTop||0):(view.current?.scrollTop||0);pendingCompactScroll.current=null;pendingTodoPeriod.current=null;contractionRef.current=false;setPlanningContracting(false);setPlanningLayout(true);setPlanning(true);return;}
-  const workspace=layout.current?.querySelector<HTMLElement>('.task-workspace'),list=workspace?.querySelector<HTMLElement>('.task-list');
-  pendingCompactScroll.current=list?.scrollTop||0;
-  setPlannerGeometry({width:surface.current?.offsetWidth||400,workspaceHeight:workspace?.offsetHeight||487,taskViewportHeight:list?.clientHeight||0});
-  contractionRef.current=true;setPlanningContracting(true);setPlanning(false);
-  if(presentationRef.current!=='notch')finishPlannerContraction();
- };
- const changeTodoPeriod=(period:TodoPeriod)=>{setManualHeightView(null);setRenamingTask(null);if(period==='month'&&(planningRef.current||contractionRef.current)){pendingTodoPeriod.current=period;setPlannerExpanded(false);return;}pendingTodoPeriod.current=null;setTodoPeriod(period);};
+ const [todoPeriod,setTodoPeriod]=useState<TodoPeriod>('today');
+ const [todoMode,setTodoMode]=useState<'calendar'|'list'>('calendar');
+ const contentView=tab==='tasks'?todoPeriod==='month'?'tasks-month':`tasks-${todoMode}`:tab;
+ const selectView=(target:string)=>{cancelTaskCelebration();setManualHeightView(null);setRenamingTask(null);setTab(target);dispatch({type:'view',view:target});};
+ const changeTodoPeriod=(period:TodoPeriod)=>{setManualHeightView(null);setRenamingTask(null);setTodoPeriod(period);};
+ const toggleTodoMode=()=>{setManualHeightView(null);setRenamingTask(null);setTodoMode(mode=>mode==='calendar'?'list':'calendar');};
  const petTimer=useRef<any>(null),petIndex=useRef(0);
  const openRef=useRef(open);openRef.current=open;
  const visual=useRef<HTMLDivElement>(null),layout=useRef<HTMLDivElement>(null),view=useRef<HTMLDivElement>(null),panelBody=useRef<HTMLDivElement>(null),bodyAnimation=useRef<Animation|null>(null),toastPosition=useRef<HTMLDivElement>(null);
- useLayoutEffect(()=>{if(planningLayout&&pendingTaskScroll.current!==null){const list=layout.current?.querySelector<HTMLElement>('.task-list');if(list)list.scrollTop=pendingTaskScroll.current;pendingTaskScroll.current=null;if(view.current)view.current.scrollTop=0;}else if(!planningLayout&&pendingCompactScroll.current!==null){if(view.current)view.current.scrollTop=pendingCompactScroll.current;pendingCompactScroll.current=null;}},[planningLayout]);
  const stateRef=useRef(s),input=useRef<HTMLInputElement>(null),surface=useRef<HTMLDivElement>(null),hoverTimer=useRef<any>(null),toastTimer=useRef<any>(null),celebrateTimer=useRef<any>(null);
  stateRef.current=s;
  const taskRestoreWaiters=useRef(new Map<string,{resolve:()=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>()),deletingTasks=useRef(new Set<string>());
@@ -105,11 +86,12 @@ export default function App(){
  useEffect(()=>{const root=document.documentElement;root.dataset.inputModality='pointer';const pointer=()=>{root.dataset.inputModality='pointer';};const keyboard=(e:KeyboardEvent)=>{if(['Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(e.key)||(e.ctrlKey&&e.altKey&&e.code==='Space')||((e.metaKey||e.ctrlKey)&&e.key==='n'))root.dataset.inputModality='keyboard';};document.addEventListener('pointerdown',pointer,true);document.addEventListener('keydown',keyboard,true);return()=>{document.removeEventListener('pointerdown',pointer,true);document.removeEventListener('keydown',keyboard,true);};},[]);
  const expand=(target?:string)=>{if(presentationRef.current!=='notch'&&target===undefined){host('focus');return;}const view=openingView(stateRef.current,Date.now(),target);clearTimeout(petTimer.current);setPetLine('');setClosing(false);openRef.current=true;setOpen(true);setPeek(false);selectView(view);setShowNavigation(view!=='today');host('focus');};
  const close=()=>{if(presentationRef.current!=='notch')return;cancelTaskCelebration();clearTimeout(petTimer.current);setPetLine('');if(!openRef.current){if(stateRef.current.alert)dispatch({type:'dismissAlert'});return;}openRef.current=false;setOpen(false);setClosing(true);setPeek(false);if(stateRef.current.alert)dispatch({type:'dismissAlert'});host('collapse');};
- const openTodayTasks=()=>{pendingTodoPeriod.current=null;setTodoPeriod('today');expand('tasks');};
+ const openTodayTasks=()=>{setTodoMode('list');setTodoPeriod('today');expand('tasks');};
  const navigate=(target:string)=>{selectView(target);setEdit(null);setShowNavigation(true);};
- const capture=()=>{document.documentElement.dataset.inputModality='keyboard';pendingTodoPeriod.current=null;setTodoPeriod('today');setAddingTodo(true);setEdit(null);setSection('today');expand('tasks');setTimeout(()=>input.current?.focus(),120);};
+ const capture=()=>{document.documentElement.dataset.inputModality='keyboard';setTodoMode('list');setTodoPeriod('today');setAddingTodo(true);setEdit(null);expand('tasks');setTimeout(()=>input.current?.focus(),120);};
  useEffect(()=>{window.pandaNative=(type,payload)=>{
   if(type==='pinsAdded'){dispatch({type:'addPins',pins:payload});expand('pins');}if(type==='pinMessage')notify(payload);
+  if(type==='pinCopied')window.dispatchEvent(new CustomEvent('panda:pin-copied',{detail:payload}));
   if(type==='tick'){setNow(payload);setS((x:any)=>advance(x,payload));}
   if(type==='campaignBrief'){try{const brief=validateCampaignBrief(payload,Date.now());dispatch({type:'campaignBrief',brief});setCampaignBriefError('');}catch(error:any){setCampaignBriefError(error.message);}}
   if(type==='campaignBridgeStatus'){const failed=!['ready','saved','missing'].includes(payload?.status);if(payload?.operation==='progress')setCampaignProgressError(failed?'Progress could not be shared with your coach. Saved tasks remain here.':'');else if(failed)setCampaignBriefError('Guidance could not be read. Your saved routine is unchanged.');else if(payload?.status==='missing')setCampaignBriefError('');}
@@ -131,7 +113,6 @@ export default function App(){
    setClosing(false);
    setPeek(false);
    setOpen(show);
-   finishPlannerContraction();
   }
   if(type==='toggleMenu'){openRef.current?close():expand();}if(type==='open')expand();if(type==='quickAdd')capture();if(type==='close')close();
   if(type==='sleep'||type==='wake'||type==='checkpoint')dispatch({type});
@@ -193,30 +174,14 @@ export default function App(){
  const calendarAlert=s.alert&&['event','task'].includes(s.alert.kind)?s.alert:null;
  const inlineAlert=calendarAlert?null:s.alert;
  const expanded=open||closing||!!inlineAlert||!!petLine;
- const openPanelWidth=Math.min(planning&&tab==='tasks'&&(open||closing)?(s.settings.notchSize?.width||400)*2:s.settings.notchSize?.width||400,screen.availWidth-60);
+ const openPanelWidth=Math.min(s.settings.notchSize?.width||400,screen.availWidth-60);
  const todayProgress=taskProgress(s,now),closedTaskLabel=todayProgress.total?`${todayProgress.done}/${todayProgress.total}`:'';
  const panelWidth=open||inlineAlert||petLine?openPanelWidth:Math.min(restingNotchWidth(config.notchWidth,s.timer.running,closedTaskLabel),screen.availWidth-60);
  // Keep the notch centered even when only one of its two side indicators is in use.
  const showSideStatus=native&&(open||closing)&&!workspaceOpen&&(todayProgress.total>0||s.timer.running)
   &&openPanelWidth+28+notchSideReserve<=screen.availWidth-16;
  const next=s.events.filter((e:any)=>e.end>now).sort((a:any,b:any)=>a.start-b.start)[0],seconds=remaining(s.timer,now);
- const measureCompactPlanner=useCallback(()=>{
-  if(compactPaintHeight.current!==null)return compactPaintHeight.current;
-  const panel=layout.current,workspace=panel?.querySelector<HTMLElement>('.task-workspace'),heading=workspace?.querySelector<HTMLElement>('.todo-heading-row'),list=workspace?.querySelector<HTMLElement>('.task-list');
-  if(!panel||!workspace||!heading||!list)return panel?.offsetHeight||0;
-  const shell=panel.closest<HTMLElement>('.app-shell'),availableHeight=parseFloat(getComputedStyle(panel).getPropertyValue('--screen-height'));
-  return compactPaintHeight.current=plannerCompactHeight({panelHeight:panel.offsetHeight,workspaceHeight:workspace.offsetHeight,headingHeight:heading.offsetHeight,headingGap:parseFloat(getComputedStyle(heading).marginBottom),listHeight:list.scrollHeight,minimumListHeight:parseFloat(getComputedStyle(workspace).getPropertyValue('--task-list-min-height')),availableHeight,manualHeight:shell?.dataset.manualHeight==='true'?panel.offsetHeight:undefined});
- },[]);
- // Cancel old effects only after the target CSS layout exists, before measuring it.
- useLayoutEffect(()=>{plannerMotion.current?.prepare();},[planning,planningLayout,planningContracting]);
- useNotchMotion(surface,visual,layout,open,closing,s.settings.reducedMotion,()=>{finishPlannerContraction();if(!openRef.current){setClosing(false);setEdit(null);}},{width:panelWidth,view:contentView,navigation:showNavigation,suspended:workspaceOpen,sideReserve:showSideStatus?notchSideReserve:0,pullReserve:canPullToWindow&&pullActive?112:0,pullClearance:canPullToWindow?72:0,toast:!!calendarAlert||!!toast&&open,availableHeight:config.availableHeight||800,measureHeight:planningContracting&&tab==='tasks'&&todoPeriod==='today'?measureCompactPlanner:undefined},toastPosition);
- // Start from the previous painted positions in either direction, including reversals.
- useLayoutEffect(()=>{
-  const node=surface.current;if(!node)return;
-  if(!planningLayout||workspaceOpen){plannerMotion.current?.finish(node);return;}
-  plannerMotion.current?.play(node,{expanded:planning,duration:notchMotion.open,easing:notchMotion.ease,reduced:s.settings.reducedMotion||matchMedia('(prefers-reduced-motion: reduce)').matches});
- },[planning,planningLayout,planningContracting,s.settings.reducedMotion,workspaceOpen]);
- useEffect(()=>()=>plannerMotion.current?.dispose(),[]);
+ useNotchMotion(surface,visual,layout,open,closing,s.settings.reducedMotion,()=>{if(!openRef.current){setClosing(false);setEdit(null);}},{width:panelWidth,view:contentView,navigation:showNavigation,suspended:workspaceOpen,sideReserve:showSideStatus?notchSideReserve:0,pullReserve:canPullToWindow&&pullActive?112:0,pullClearance:canPullToWindow?72:0,toast:!!calendarAlert||!!toast&&open,availableHeight:config.availableHeight||800},toastPosition);
  const previousPage=useRef({view:contentView,navigation:showNavigation});
  useLayoutEffect(()=>{
   if(previousPage.current.view===contentView&&previousPage.current.navigation===showNavigation)return;
@@ -267,7 +232,7 @@ export default function App(){
  const saveCampaignEvidence=(id:string,evidence:any[])=>{try{campaignSetEvidence(stateRef.current,id,evidence,Date.now());dispatch({type:'campaignEvidence',id,evidence});return true;}catch(error:any){notify(error.message);return false;}};
  const removeCalendarTime=async(t:any)=>{
   if(deletingTasks.current.has(t.id))return {ok:false};
-  const task=stateRef.current.tasks.find((item:any)=>item.id===t.id);if(!taskSchedule(task))return {ok:false};
+  const task=stateRef.current.tasks.find((item:any)=>item.id===t.id);if(!taskSchedule(task)&&!task?.calendarLink)return {ok:false};
   deletingTasks.current.add(t.id);
   try{
    const undo=await unlinkCalendarTaskTime(task,{native,writeCalendar,dispatch,getTask:id=>stateRef.current.tasks.find((item:any)=>item.id===id)});
@@ -292,11 +257,21 @@ export default function App(){
  const exportData=()=>{if(native)host('export',{state:s});else{const url=URL.createObjectURL(new Blob([JSON.stringify(s,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='Panda-backup.json';a.click();URL.revokeObjectURL(url);}};
  const importData=()=>{if(native)host('import');else{const el=document.createElement('input');el.type='file';el.accept='.json';el.onchange=async()=>{try{setS(restore(JSON.parse(await el.files![0].text())));notify('Backup imported');}catch(e:any){notify(e.message);}};el.click();}};
  const renameTask=(id:string,title:string)=>{const task=stateRef.current.tasks.find((item:any)=>item.id===id);return task?renameTaskWithCalendar(task,title,{native,writeCalendar,dispatch}):Promise.resolve();};
- // Keep row geometry stable while the calendar closes; only the timing's visibility changes.
- const taskMeta=(task:any)=>{const time=taskSchedule(task);return time?<span className="task-meta"><span className="task-scheduled-time" aria-hidden={planning}>({clock(time.start,time.local?'Asia/Kolkata':undefined)}–{clock(time.end,time.local?'Asia/Kolkata':undefined)})</span></span>:null;};
- const row=(t:any,node?:React.ReactNode,schedule?:React.ReactNode,connectionActive=false)=><motion.div initial={{opacity:0,y:-7}} animate={{opacity:1,y:0}} exit={{opacity:0,x:20}} transition={{type:'spring',stiffness:450,damping:32}} key={t.id} data-delete-task={t.id} data-delete-kind="task" data-linked-task={t.id} className={`task-row ${connectionActive?'is-connection-active':''} ${t.done?'done':''} ${drag===t.id?'dragging':''}`} draggable={!t.done&&renamingTask!==t.id} onClick={e=>{if((e.target as HTMLElement).closest('button,input,textarea,select,[role=checkbox]'))return;setPlannerExpanded(true);}} onDragStart={()=>setDrag(t.id)} onDragEnd={()=>setDrag(null)} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(drag&&drag!==t.id){const ids=s.tasks.map((x:any)=>x.id).filter((id:string)=>id!==drag);ids.splice(ids.indexOf(t.id),0,drag);dispatch({type:'reorder',ids});}setDrag(null);}}>
- <Checkbox checked={t.done} onCheckedChange={()=>complete(t)} aria-label={`${t.done?'Reopen':'Complete'} ${t.title}`}/>{renamingTask===t.id?<div className="task-text"><InlineTaskName title={t.title} onSave={title=>renameTask(t.id,title)} onDone={()=>setRenamingTask(current=>current===t.id?null:current)} onError={notify}/>{taskMeta(t)}</div>:<div className="task-text" onClick={()=>setPlannerExpanded(true)}><button type="button" tabIndex={0} className="task-title" aria-keyshortcuts="Delete Backspace" onClick={()=>setPlannerExpanded(true)}>{t.title}</button>{taskMeta(t)}</div>}<div className="row-actions"><button aria-label={`Delete ${t.title}`} onClick={()=>remove(t)}><X size={13}/></button>{schedule}</div><TaskPriority priority={t.priority??'medium'} className="task-row-priority" onChange={priority=>dispatch({type:'taskPriority',id:t.id,priority})}/>{node}</motion.div>;
- return <MotionConfig reducedMotion={s.settings.reducedMotion?'always':'user'}><div data-tear-off={presentation==='dragging'||presentation==='dropped'?presentation:undefined} data-pull-enabled={canPullToWindow||undefined} data-planner-contracting={planningContracting&&tab==='tasks'&&(open||closing)?'true':undefined} data-planning={planning&&tab==='tasks'&&(open||closing)?'true':undefined} data-sized={s.settings.notchSize?'true':undefined} data-manual-height={manualHeightView===contentView?'true':undefined} data-view={tab} data-height-view={s.settings.notchSize?.heightView} className={`app-shell ${tab==='today'?'is-menu-home':''} ${native?'native':'preview'} ${workspaceOpen?'is-workspace':open||closing?'is-open':''} ${closing?'is-closing':''} ${expanded?'expanded':'collapsed'} ${celebrate?'celebrating':''} ${petLine&&!open&&!inlineAlert?'has-pet-bubble':''}`} style={{'--safe-top':`${config.safeTop>0?config.safeTop:28}px`,'--panel-width':`${panelWidth}px`,'--open-panel-width':`${openPanelWidth}px`,'--planner-layout-width':`${plannerGeometry?.width||panelWidth}px`,'--planner-workspace-height':`${plannerGeometry?.workspaceHeight||487}px`,'--planner-task-viewport-height':`${plannerGeometry?.taskViewportHeight||0}px`,'--task-column-width':`${Math.min(s.settings.notchSize?.width||400,screen.availWidth-60)-36}px`,'--user-height':`${s.settings.notchSize?.height||360}px`,'--open-height':tab==='today'&&!inlineAlert?(next?'230px':'240px'):'360px','--screen-height':`${config.availableHeight||800}px`,'--alert-height':inlineAlert?(inlineAlert.kind==='wellness'?'165px':'64px'):'0px'} as React.CSSProperties}>
+ const taskMeta=(task:any,openDetails:(target:HTMLElement)=>void)=>{
+  const time=taskScheduleForDay(task,now),zone=time?.timezone==='Asia/Kolkata'?time.timezone:undefined;
+  const label=time?`${clock(time.start,zone)}–${clock(time.end,zone)}`:'';
+  return <span className="task-meta"><button type="button" className="task-scheduled-time" aria-label={time?`Change time for ${task.title}, ${label}`:`Set time for ${task.title}`} title={time?'Change time':'Set time'} onClick={e=>openDetails(e.currentTarget)}>{label||<Clock3 size={13} aria-hidden="true"/>}</button></span>;
+ };
+ const row=(task:any,editDetails:(task:any,target:HTMLElement)=>void)=>{
+  const showDetails=(target:HTMLElement)=>editDetails(task,target);
+  return <motion.div initial={{opacity:0,y:-7}} animate={{opacity:1,y:0}} exit={{opacity:0,x:20}} transition={{type:'spring',stiffness:450,damping:32}} key={task.id} data-delete-task={task.id} data-delete-kind="task" className={`task-row ${task.done?'done':''} ${drag===task.id?'dragging':''}`} draggable={!task.done&&renamingTask!==task.id} onDragStart={()=>setDrag(task.id)} onDragEnd={()=>setDrag(null)} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(drag&&drag!==task.id){const ids=s.tasks.map((item:any)=>item.id).filter((id:string)=>id!==drag);ids.splice(ids.indexOf(task.id),0,drag);dispatch({type:'reorder',ids});}setDrag(null);}}>
+   <Checkbox checked={task.done} onCheckedChange={()=>complete(task)} aria-label={`${task.done?'Reopen':'Complete'} ${task.title}`}/>
+   <div className="task-text">{renamingTask===task.id?<InlineTaskName title={task.title} onSave={title=>renameTask(task.id,title)} onDone={()=>setRenamingTask(current=>current===task.id?null:current)} onError={notify}/>:<button type="button" className="task-title" aria-keyshortcuts="Delete Backspace" onClick={e=>showDetails(e.currentTarget)}>{task.title}</button>}{taskMeta(task,showDetails)}</div>
+   <div className="row-actions"><button type="button" aria-label={`Delete ${task.title}`} onClick={()=>remove(task)}><X size={13}/></button><button type="button" aria-label={`Edit ${task.title}`} title="Edit task name" onClick={()=>setRenamingTask(task.id)}><Pencil size={12}/></button></div>
+   <TaskPriority priority={task.priority??'medium'} className="task-row-priority" onChange={priority=>dispatch({type:'taskPriority',id:task.id,priority})}/>
+  </motion.div>;
+ };
+ return <MotionConfig reducedMotion={s.settings.reducedMotion?'always':'user'}><div data-tear-off={presentation==='dragging'||presentation==='dropped'?presentation:undefined} data-pull-enabled={canPullToWindow||undefined} data-todo-mode={tab==='tasks'&&todoPeriod==='today'?todoMode:undefined} data-sized={s.settings.notchSize?'true':undefined} data-manual-height={manualHeightView===contentView?'true':undefined} data-view={tab} data-height-view={s.settings.notchSize?.heightView} className={`app-shell ${tab==='today'?'is-menu-home':''} ${native?'native':'preview'} ${workspaceOpen?'is-workspace':open||closing?'is-open':''} ${closing?'is-closing':''} ${expanded?'expanded':'collapsed'} ${celebrate?'celebrating':''} ${petLine&&!open&&!inlineAlert?'has-pet-bubble':''}`} style={{'--safe-top':`${config.safeTop>0?config.safeTop:28}px`,'--panel-width':`${panelWidth}px`,'--open-panel-width':`${openPanelWidth}px`,'--user-height':`${s.settings.notchSize?.height||360}px`,'--open-height':tab==='today'&&!inlineAlert?(next?'230px':'240px'):'360px','--screen-height':`${config.availableHeight||800}px`,'--alert-height':inlineAlert?(inlineAlert.kind==='wellness'?'165px':'64px'):'0px'} as React.CSSProperties}>
  <div className="notch-surface" ref={surface}>
  {showSideStatus&&<NotchSideStatus done={todayProgress.done} total={todayProgress.total}
   closing={closing} timerRunning={s.timer.running} timerLabel={fmt(seconds)} onTasks={openTodayTasks} onFocus={()=>expand('focus')}/>}
@@ -324,7 +299,7 @@ export default function App(){
  <div className="view-scroll" ref={view}>
  {edit?<Editor item={edit} onClose={()=>setEdit(null)} onSave={(a:any)=>{dispatch(a);setEdit(null);}} onDelete={()=>{if(edit.kind==='task')remove(edit);else dispatch({type:'deleteEvent',id:edit.id});setEdit(null);}} onPin={()=>{dispatch({type:'pin',id:edit.id});setEdit(null);}} onMove={(delta:number)=>{dispatch({type:'move',id:edit.id,delta});notify('Task moved');}}/>:
  tab==='today'?<MenuHome onScreenshot={()=>{if(native)host('captureText');else notify('Screen capture is available in the Mac app.');}} onNavigate={navigate} events={s.events} now={now} eventColor={event=>s.tasks.find((task:any)=>task.calendarLink?.eventId===event.eventId&&task.calendarLink?.calendarId===event.calendarId)?.calendarLink?.color} onOpenCalendar={()=>{if(native)host('openCalendarApp');else notify('Open Panda on your Mac to view this event in Calendar.');}}/>:
- tab==='tasks'?(todoPeriod==='month'?<MonthTaskProgress s={s} now={now} heading={<TodoPeriodSwitch value={todoPeriod} onChange={changeTodoPeriod}/>}/>:<TaskPlanner onSaveEvidence={saveCampaignEvidence} onDeleteTask={remove} onDeleteCalendarTime={removeCalendarTime} editingTask={renamingTask} onCreateTask={createCalendarTask} heading={<TodoPeriodSwitch value={todoPeriod} onChange={changeTodoPeriod}/>} s={s} info={calendarInfo} dispatch={dispatch} active={planning} layoutActive={planningLayout} onToggle={()=>setPlannerExpanded(!planningRef.current)} notify={notify} now={now} renderTasks={(nodeForTask:any,scheduleForTask:any,highlightedTask:string|null)=><div className="task-list" inert={planningContracting}><AnimatePresence initial={false}>{visibleTasks(s,now).map((t:any)=>row(t,nodeForTask(t),<button type="button" aria-label={`Edit ${t.title}`} title="Edit task name" onClick={e=>{e.stopPropagation();if(planningLayout)scheduleForTask?.(t);else setRenamingTask(t.id);}}><Pencil size={12}/></button>,highlightedTask===t.id))}</AnimatePresence>
+ tab==='tasks'?(todoPeriod==='month'?<MonthTaskProgress s={s} now={now} heading={<TodoPeriodSwitch value={todoPeriod} onChange={changeTodoPeriod}/>}/>:<TaskPlanner onSaveEvidence={saveCampaignEvidence} onDeleteTask={remove} onDeleteCalendarTime={removeCalendarTime} onCompleteTask={complete} editingTask={renamingTask} onCreateTask={createCalendarTask} heading={<TodoPeriodSwitch value={todoPeriod} onChange={changeTodoPeriod}/>} s={s} info={calendarInfo} dispatch={dispatch} mode={todoMode} onToggleView={toggleTodoMode} notify={notify} now={now} renderTasks={(showDetails:(task:any,target:HTMLElement)=>void)=><div className="task-list"><AnimatePresence initial={false}>{visibleTasks(s,now).map((task:any)=>row(task,showDetails))}</AnimatePresence>
  <form className="task-row add-todo-row" onSubmit={add}><span className="empty-checkbox" aria-hidden="true"/>{addingTodo||s.draft?<input ref={input} autoFocus aria-label="Add a to-do" placeholder="Add a to-do" value={s.draft} maxLength={500} onChange={e=>dispatch({type:'draft',value:e.target.value})} onBlur={()=>{if(!s.draft.trim())setAddingTodo(false);}} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();setAddingTodo(false);dispatch({type:'draft',value:''});}}}/>:<button type="button" className="add-todo-placeholder" onClick={()=>setAddingTodo(true)}>Add a to-do</button>}</form></div>}/>)
  :tab==='tracker'?<Tracker trackers={s.trackers} now={now} dispatch={dispatch} notify={notify}/>
  :tab==='focus'?<FocusTimer s={s} seconds={seconds} dispatch={dispatch} onStart={close}/>
@@ -362,7 +337,7 @@ function Reminders({s,dispatch}:any){
 function CalendarConnection({s,info,dispatch}:any){
  const connected=s.calendar.mode==='connected';
  const choose=(id:string,on:boolean)=>dispatch({type:'calendarSelect',ids:on?[...s.calendar.selectedIds,id]:s.calendar.selectedIds.filter((v:string)=>v!==id)});
- return <div className="calendar-connection">{!native?<p className="muted">Calendar connection is available in the Mac app. Open Panda → Preferences → Your calendar. The browser preview uses sample data.</p>:<><p className="muted">Uses your Mac’s existing calendar sync. Add your Google account in Calendar → Add Account → Google, then choose its calendars here.</p>{info.status==='denied'&&<p className="calendar-message" role="status">Calendar access is off. Enable Panda in System Settings → Privacy &amp; Security → Calendars, then refresh.</p>}{info.status==='error'&&<p className="calendar-message" role="status">Couldn’t read calendars. {info.message}</p>}{info.status==='authorized'?<><div className="calendar-options">{info.calendars.length?info.calendars.map((c:any)=><Checkbox key={c.id} label={c.title} description={c.source} checked={connected&&s.calendar.selectedIds.includes(c.id)} onCheckedChange={v=>choose(c.id,!!v)}/>):<p className="muted">No calendars found yet. Add your Google account to Mac Calendar, then refresh here.</p>}</div><div className="calendar-actions"><Button size="sm" variant="secondary" onClick={()=>host('calendarRefresh')}>Refresh</Button><Button size="sm" variant="ghost" onClick={()=>host('openCalendarApp')}>Mac Calendar</Button>{connected&&<Button size="sm" variant="ghost" onClick={()=>dispatch({type:'calendarDisconnect'})}>Disconnect</Button>}</div>{connected&&<p className="muted">{s.calendar.selectedIds.length} selected · automatic sync through Mac Calendar</p>}</>:<div className="calendar-actions"><Button size="sm" variant="secondary" onClick={()=>host('calendarConnect')}>Connect Mac Calendar</Button><Button size="sm" variant="ghost" onClick={()=>host('openCalendarApp')}>Mac Calendar</Button></div>}<p className="calendar-access-note">macOS asks for calendar access. Panda reads selected calendars. The expanded calendar creates and updates events for tasks you schedule; existing unrelated events stay untouched.</p></>}</div>;
+ return <div className="calendar-connection">{!native?<p className="muted">Calendar connection is available in the Mac app. Open Panda → Preferences → Your calendar. The browser preview uses sample data.</p>:<><p className="muted">Uses your Mac’s existing calendar sync. Add your Google account in Calendar → Add Account → Google, then choose its calendars here.</p>{info.status==='denied'&&<p className="calendar-message" role="status">Calendar access is off. Enable Panda in System Settings → Privacy &amp; Security → Calendars, then refresh.</p>}{info.status==='error'&&<p className="calendar-message" role="status">Couldn’t read calendars. {info.message}</p>}{info.status==='authorized'?<><div className="calendar-options">{info.calendars.length?info.calendars.map((c:any)=><Checkbox key={c.id} label={c.title} description={c.source} checked={connected&&s.calendar.selectedIds.includes(c.id)} onCheckedChange={v=>choose(c.id,!!v)}/>):<p className="muted">No calendars found yet. Add your Google account to Mac Calendar, then refresh here.</p>}</div><div className="calendar-actions"><Button size="sm" variant="secondary" onClick={()=>host('calendarRefresh')}>Refresh</Button><Button size="sm" variant="ghost" onClick={()=>host('openCalendarApp')}>Mac Calendar</Button>{connected&&<Button size="sm" variant="ghost" onClick={()=>dispatch({type:'calendarDisconnect'})}>Disconnect</Button>}</div>{connected&&<p className="muted">{s.calendar.selectedIds.length} selected · automatic sync through Mac Calendar</p>}</>:<div className="calendar-actions"><Button size="sm" variant="secondary" onClick={()=>host('calendarConnect')}>Connect Mac Calendar</Button><Button size="sm" variant="ghost" onClick={()=>host('openCalendarApp')}>Mac Calendar</Button></div>}<p className="calendar-access-note">macOS asks for calendar access. Panda reads selected calendars. The planner creates and updates events for tasks you schedule; existing unrelated events stay untouched.</p></>}</div>;
 }
 
 function ReminderDuration({seconds,onSave}:{seconds:number;onSave:(n:number)=>void}){
